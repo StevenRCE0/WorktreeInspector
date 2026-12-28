@@ -1,0 +1,13 @@
+#!/bin/sh
+cd "$(dirname "$0")" || exit 1
+export PYTHONPATH=src:tests
+pids=""
+for name in test_operations.Create test_operations.Merge test_operations.Collide test_operations.Remove test_state.State test_state.Changes test_state.Landed test_state.History test_state.Server test_snapshot.Bring test_snapshot.Return test_snapshot.Delete test_preview.Attach test_preview.Refuse test_preview.Aside test_preview.Edits test_preview.Update test_preview.Shown test_start.Workspace test_start.Page test_start.Install test_xcode; do
+    python3 -m unittest "$name" &
+    pids="$pids $!"
+done
+status=0
+for pid in $pids; do
+    wait "$pid" || status=1
+done
+exit $status

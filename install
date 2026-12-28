@@ -1,0 +1,31 @@
+#!/bin/sh
+set -eu
+home=$(cd "$(dirname "$0")" && pwd -P)
+bin="$HOME/.local/bin"
+
+link() {
+    if [ -e "$2" ] && [ ! -L "$2" ]; then
+        echo "install: $2 already exists and is not a link; move it away first" >&2
+        exit 1
+    fi
+    mkdir -p "$(dirname "$2")"
+    ln -sfn "$1" "$2"
+    echo "linked $2"
+}
+
+"$home/worki" --help >/dev/null
+link "$home/worki" "$bin/worki"
+[ ! -d "$HOME/.claude" ] || link "$home/skills/worki" "$HOME/.claude/skills/worki"
+
+case ":$PATH:" in
+    *":$bin:"*) ;;
+    *)
+        case "${SHELL:-}" in
+            */bash) profile="$HOME/.bash_profile" ;;
+            *) profile="$HOME/.zprofile" ;;
+        esac
+        printf '\nexport PATH="$HOME/.local/bin:$PATH"\n' >> "$profile"
+        echo "added $bin to PATH in $profile; open a new terminal to use it"
+        ;;
+esac
+echo "Run worki in a workspace"

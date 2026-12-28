@@ -1,0 +1,633 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Worktree Inspector</title>
+<style>
+:root {
+  color-scheme: light dark;
+  --page: light-dark(#ffffff, #161617);
+  --raised: light-dark(#f2f2f3, #252528);
+  --ground: light-dark(#f1f1f3, #0e0e0f);
+  --shade: light-dark(#dadade, #2b2b2f);
+  --line: light-dark(#cfcfd3, #444448);
+  --ink: light-dark(#1c1c1e, #ececee);
+  --quiet: light-dark(#66666c, #9c9ca3);
+  --loose: light-dark(#a85a00, #f0a848);
+  --added: light-dark(#11702f, #7fd394);
+  --added-back: light-dark(#e7f6ea, #16301d);
+  --removed: light-dark(#b3261e, #ff9c94);
+  --removed-back: light-dark(#fdeceb, #3a1c1a);
+  --mono: ui-monospace, "SF Mono", Menlo, monospace;
+}
+* { box-sizing: border-box; border-radius: 0; }
+[hidden] { display: none !important; }
+body { -webkit-user-select: none; user-select: none; }
+.message, .title, .path, #diff .code, input { -webkit-user-select: text; user-select: text; }
+body { margin: 0; height: 100vh; display: flex; flex-direction: column; background: var(--page); color: var(--ink); font: 13px/1.45 -apple-system, system-ui, sans-serif; }
+button, input { font: inherit; color: inherit; }
+button { appearance: none; background: var(--page); border: 1px solid var(--ink); padding: 6px 14px; cursor: pointer; }
+button:hover { background: var(--raised); }
+button:disabled { cursor: default; color: var(--quiet); border-color: var(--line); background: none; }
+button.strong { background: var(--ink); color: var(--page); }
+:focus-visible { outline: 2px solid light-dark(#0b62d6, #69a7ff); outline-offset: 2px; }
+.quiet { color: var(--quiet); }
+.bad { color: var(--removed); white-space: pre-wrap; overflow-wrap: anywhere; }
+header { flex: none; display: flex; height: 37px; border-bottom: 1px solid var(--line); }
+header button { flex: none; border: 0; }
+header button:focus-visible { outline-offset: -2px; }
+#tabs { flex: 1; min-width: 0; display: flex; overflow-x: auto; scrollbar-width: none; }
+#tabs button { padding: 0 20px; border-right: 1px solid var(--line); color: var(--quiet); white-space: nowrap; }
+#tabs button[aria-pressed=true] { background: var(--ink); color: var(--page); }
+.icon { width: 44px; padding: 0; border-left: 1px solid var(--line) !important; display: grid; place-items: center; }
+.icon:disabled { color: var(--line); }
+.icon svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.5; }
+#preview { flex: none; display: flex; gap: 14px; align-items: center; padding: 7px 7px 7px 20px; background: var(--shade); border-bottom: 1px solid var(--line); }
+#preview p { flex: 1; min-width: 0; margin: 0; overflow-wrap: anywhere; }
+#notice { padding: 10px 20px; color: var(--quiet); }
+#notice:empty { display: none; }
+#graph { flex: none; height: clamp(80px, var(--graph, 56vh), calc(100vh - 140px)); overflow: auto; background: var(--ground); }
+.separator { position: relative; flex: none; background: var(--line); touch-action: none; }
+.separator::before { content: ""; position: absolute; inset: -4px; z-index: 1; }
+.separator:hover, .separator:active { background: var(--ink); }
+#rows { height: 1px; cursor: row-resize; }
+#columns { cursor: col-resize; }
+#canvas { position: relative; width: max-content; padding: 20px 30px 30px 20px; }
+#canvas > svg { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+#canvas > svg path { fill: none; stroke: var(--quiet); stroke-opacity: .55; }
+#canvas > svg path.loose { stroke: var(--loose); stroke-opacity: 1; stroke-dasharray: 4 3; }
+.branch { display: flex; gap: 80px; align-items: flex-start; }
+.children { display: flex; flex-direction: column; gap: 22px; }
+.stack { position: relative; width: 380px; flex: none; }
+.card { position: relative; cursor: pointer; border: 1px solid var(--line); background: var(--page); padding: 8px 12px; }
+.under { position: absolute; inset: 0; translate: 9px 9px; border: 1px solid var(--line); background: var(--shade); }
+.layered .card { border-color: var(--ink); }
+.layered.preview .card { border: 2px dashed var(--ink); padding: 7px 11px; }
+.card.picked { outline: 2px solid var(--ink); outline-offset: -1px; }
+.top { display: flex; gap: 8px; align-items: flex-start; }
+.name { flex: 1; min-width: 0; padding: 0; border: 0; background: none; font-weight: 600; text-align: left; overflow-wrap: anywhere; }
+.name:hover { background: none; }
+.switch { flex: none; width: 22px; height: 22px; margin: -2px -6px 0 0; padding: 0; display: grid; place-items: center; border-color: transparent; }
+.switch:hover { border-color: var(--line); }
+.switch[aria-pressed=true] { background: var(--ink); color: var(--page); }
+.switch svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.4; }
+.history { cursor: default; margin: 6px -12px -8px; max-height: 330px; overflow: auto; border-top: 1px solid var(--line); }
+.commit { display: flex; gap: 8px; padding: 0 12px 0 8px; }
+.lanes { position: relative; flex: none; }
+.lanes svg { position: absolute; inset: 0; width: 100%; height: 100%; stroke: var(--quiet); }
+.commit circle { fill: var(--quiet); stroke: none; }
+.commit.marked circle { fill: var(--ink); }
+.commit .body { flex: 1; min-width: 0; padding: 2px 0; overflow-wrap: anywhere; }
+.commit code { flex: none; padding-top: 3px; font-family: var(--mono); font-size: 11px; color: var(--quiet); }
+.marks { display: flex; flex-wrap: wrap; gap: 4px; padding-bottom: 2px; }
+.mark { padding: 0 5px; border: 1px solid var(--line); font-size: 11px; color: var(--quiet); }
+.mark.base, .mark.worktree { border-color: var(--ink); color: var(--ink); }
+.mark.here { background: var(--ink); color: var(--page); }
+.mark.recorded { border-color: var(--loose); color: var(--loose); }
+.more { width: 100%; border: 0; border-top: 1px solid var(--line); }
+.facts + .message { margin-top: 10px; }
+.message, .title { cursor: text; }
+.message { margin-top: 4px; white-space: pre-line; overflow-wrap: anywhere; }
+.facts { margin-top: 4px; font-size: 12px; color: var(--quiet); }
+.facts code { font-family: var(--mono); font-size: 11px; }
+#work { flex: 1; min-height: 0; display: grid; grid-template-columns: clamp(160px, var(--files, 360px), calc(100vw - 240px)) 1px minmax(0, 1fr); }
+#files { overflow: auto; padding: 8px 0 20px; }
+#filter { display: flex; gap: 12px; align-items: baseline; margin: 0 0 8px; padding: 0 20px 8px; border-bottom: 1px solid var(--line); }
+#filter span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+#filter button { flex: none; padding: 1px 8px; border-color: var(--line); }
+#files h2 { margin: 8px 20px 2px; font-size: 12px; font-weight: 600; }
+#files p { margin: 8px 20px; }
+.file { display: flex; gap: 8px; padding: 2px 20px; cursor: pointer; }
+.file:hover { background: var(--raised); }
+.file .path { cursor: text; }
+.file:focus-visible { outline-offset: -2px; }
+.file[aria-current=true] { background: var(--ink); color: var(--page); }
+.file[aria-current=true] .quiet { color: inherit; }
+.file code { flex: none; width: 1.2em; font-family: var(--mono); font-size: 11.5px; line-height: 1.65; }
+.file .path { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+#diff { overflow: auto; padding: 12px 0; font: 11.5px/1.55 var(--mono); }
+#diff div { padding: 0 20px; white-space: pre; min-width: max-content; }
+#diff .added { color: var(--added); background: var(--added-back); }
+#diff .removed { color: var(--removed); background: var(--removed-back); }
+#diff .place { color: var(--quiet); padding-top: 8px; }
+#diff .text { color: var(--quiet); font: 13px/1.45 -apple-system, system-ui, sans-serif; }
+dialog { width: min(460px, calc(100vw - 40px)); padding: 20px; border: 1px solid var(--ink); background: var(--page); color: var(--ink); }
+dialog::backdrop { background: rgb(0 0 0 / .4); }
+dialog h1 { margin: 0 0 12px; font-size: 15px; overflow-wrap: anywhere; }
+dialog p { margin: 0 0 12px; }
+dialog ul { margin: 0 0 12px; padding: 0; list-style: none; }
+dialog li { display: flex; justify-content: space-between; gap: 12px; padding: 3px 0; border-bottom: 1px solid var(--line); }
+dialog input[type=text] { width: 100%; margin: 4px 0 12px; padding: 7px 10px; border: 1px solid var(--ink); background: none; }
+dialog .option { display: block; margin: 0 0 10px; }
+dialog .inner { margin: 0 0 0 21px; }
+dialog input[type=checkbox] { margin: 0 8px 0 0; vertical-align: -1px; }
+dialog #problem { margin: 12px 0 0; }
+.ends { display: flex; justify-content: flex-end; gap: 10px; margin-top: 16px; }
+@media (max-width: 700px) {
+  body { height: auto; }
+  #work { grid-template-columns: minmax(0, 1fr); }
+  #columns { height: 1px; pointer-events: none; }
+}
+</style>
+<header>
+  <nav id="tabs" aria-label="Worktrees"></nav>
+  <button id="attach" class="icon" type="button" hidden>
+    <svg viewBox="0 0 18 18" aria-hidden="true"><path d="M1.5 9S4.3 4 9 4s7.5 5 7.5 5-2.8 5-7.5 5-7.5-5-7.5-5z"/><circle cx="9" cy="9" r="2.3"/></svg>
+  </button>
+  <button id="delete" class="icon" type="button" hidden>
+    <svg viewBox="0 0 18 18" aria-hidden="true"><path d="M2.5 4.5h13M6.5 4.5v-2h5v2M4 4.5l.8 11h8.4l.8-11M7.3 7.5v5M10.7 7.5v5"/></svg>
+  </button>
+  <button id="merge" class="icon" type="button" hidden>
+    <svg viewBox="0 0 18 18" aria-hidden="true"><circle cx="5" cy="3.5" r="2"/><circle cx="5" cy="14.5" r="2"/><circle cx="13.5" cy="10" r="2"/><path d="M5 5.5v7M5 5.5c0 3 2.5 4.5 6.5 4.5"/></svg>
+  </button>
+  <button id="fork" class="icon" type="button" hidden>
+    <svg viewBox="0 0 18 18" aria-hidden="true"><circle cx="4.5" cy="3.5" r="2"/><circle cx="13.5" cy="3.5" r="2"/><circle cx="9" cy="14.5" r="2"/><path d="M4.5 5.5v1.7c0 1 .8 1.8 1.8 1.8h5.4c1 0 1.8-.8 1.8-1.8V5.5M9 9v3.5"/></svg>
+  </button>
+</header>
+<div id="preview" hidden><p id="showing" role="status"></p><button id="update" class="strong" type="button">Update</button><button id="detach" type="button">Detach</button></div>
+<div id="notice" role="status"></div>
+<section id="graph" aria-label="Repositories" tabindex="0"><div id="canvas"></div></section>
+<div id="rows" class="separator" role="separator" tabindex="0" aria-orientation="horizontal" aria-label="Height of the graph" aria-controls="graph"></div>
+<main id="work">
+  <nav id="files" aria-label="Changed files"></nav>
+  <div id="columns" class="separator" role="separator" tabindex="0" aria-orientation="vertical" aria-label="Width of the file list" aria-controls="files"></div>
+  <section id="diff" aria-label="Diff" tabindex="0"></section>
+</main>
+<dialog id="dialog" aria-labelledby="heading"><form method="dialog" id="form">
+  <h1 id="heading"></h1>
+  <div id="detail"></div>
+  <p id="problem" class="bad" role="alert"></p>
+  <div class="ends"><button type="button" id="cancel">Cancel</button><button class="strong" id="confirm"></button></div>
+</form></dialog>
+<script>
+const $ = id => document.getElementById(id)
+const leaf = path => path.split("/").pop()
+const count = (number, thing) => `${number} ${thing}${number === 1 ? "" : "s"}`
+const LANE = 12, DOT = 12, TURN = 22
+const histories = new Map(), picked = new Set()
+let latest = "", state = null, shown = "", file = null, submit = null
+let selected = decodeURIComponent(location.hash.slice(1)) || null
+
+function make(tag, attributes = {}, ...children) {
+  const element = document.createElement(tag)
+  for (const [key, value] of Object.entries(attributes)) {
+    if (key === "onclick") element.onclick = value
+    else if (value != null) element.setAttribute(key, value)
+  }
+  element.append(...children.filter(child => child != null && child !== ""))
+  return element
+}
+
+const current = () => state.worktrees.find(tree => tree.name === selected) ?? null
+const title = (repo, group) => repo.path ? leaf(repo.path) : group.name
+const flow = message => message.replace(/([^\n])\n[ \t]*(?![-*•] |\d+[.)] |[\w-]+: )(?=\S)/g, "$1 ")
+
+function select(name) {
+  selected = name
+  file = null
+  history.replaceState(null, "", name ? `#${encodeURIComponent(name)}` : location.pathname)
+  draw()
+  $("graph").scrollTo(0, 0)
+  $("files").scrollTo(0, 0)
+  showDiff()
+}
+
+function drawTabs() {
+  const tree = current()
+  const tab = (name, label, pressed) => make("button", { type: "button", "aria-pressed": pressed, onclick: () => select(name) }, label)
+  const focused = [...$("tabs").children].indexOf(document.activeElement)
+  $("tabs").replaceChildren(
+    tab(null, state.base.name, !tree),
+    ...state.worktrees.map(each => tab(each.name, each.name + (each.creating ? " …" : ""), each === tree)))
+  $("tabs").children[focused]?.focus()
+  $("fork").hidden = false
+  $("merge").hidden = !tree || tree.creating || tree.finished
+  $("delete").hidden = !tree?.finished
+  $("attach").hidden = $("merge").hidden
+  const { preview } = state
+  $("preview").hidden = !preview
+  const stale = preview?.moved.length > 0
+  $("update").hidden = !stale
+  $("showing").textContent = !preview ? "" : stale
+    ? `${preview.name} has changed since it was attached (${preview.moved.map(path => leaf(path) || preview.name).join(", ")}). Update the preview?`
+    : `${state.base.name} is showing a preview of ${preview.name}. Test it there, then detach to put ${state.base.name} back.`
+  document.title = stale ? "Update the preview? · Worktree Inspector" : "Worktree Inspector"
+  const name = (button, label) => {
+    $(button).disabled = !!preview
+    $(button).title = preview ? `${label} (detach the preview first)` : label
+    $(button).setAttribute("aria-label", label)
+  }
+  name("fork", "Create a worktree")
+  name("attach", tree ? `Preview ${tree.name} on ${state.base.name}` : "")
+  name("merge", tree ? `Merge ${tree.name} into ${state.base.name}` : "")
+  name("delete", tree ? `Delete ${tree.name}` : "")
+}
+
+function clock() {
+  const svg = shape("svg", { viewBox: "0 0 14 14", "aria-hidden": "true" })
+  svg.append(shape("circle", { cx: 7, cy: 7, r: 5.3 }), shape("path", { d: "M7 4v3.2l2.2 1.4" }))
+  return svg
+}
+
+function facts(...parts) {
+  const row = make("div", { class: "facts" })
+  parts.filter(Boolean).forEach((part, index) => row.append(index ? " · " : "", part))
+  return row
+}
+
+function shape(tag, attributes) {
+  const element = document.createElementNS("http://www.w3.org/2000/svg", tag)
+  for (const [key, value] of Object.entries(attributes)) element.setAttribute(key, value)
+  return element
+}
+
+function drawHistory(path, group) {
+  const { found, limit } = histories.get(path)
+  const box = make("div", { class: "history", tabindex: "0", role: "region", "aria-label": `History of ${leaf(path) || group.name}`, "data-path": path })
+  let lanes = [], widest = 0
+  const at = lane => 6 + lane * LANE
+  const rows = found.commits.map(commit => {
+    const before = [...lanes], started = !lanes.includes(commit.id)
+    if (started) lanes.push(commit.id)
+    const column = lanes.indexOf(commit.id), wide = lanes.length
+    const next = lanes.flatMap(id => id !== commit.id ? [id] : commit.parents.length && !lanes.includes(commit.parents[0]) ? [commit.parents[0]] : [])
+    next.push(...commit.parents.filter(id => !next.includes(id)))
+    widest = Math.max(widest, wide, next.length)
+    const svg = shape("svg", { "aria-hidden": "true" })
+    const line = (x1, y1, x2, y2) => svg.append(shape("line", { x1: at(x1), y1, x2: at(x2), y2 }))
+    before.forEach((_, lane) => line(lane, 0, lane, DOT))
+    lanes.forEach((id, lane) => { if (id !== commit.id) line(lane, DOT, next.indexOf(id), TURN) })
+    commit.parents.forEach(id => line(column, DOT, next.indexOf(id), TURN))
+    next.forEach((_, lane) => line(lane, TURN, lane, "100%"))
+    svg.append(shape("circle", { cx: at(column), cy: DOT, r: 3.5 }))
+    lanes = next
+    const marks = commit.marks.map(mark => make("span", {
+      class: `mark ${mark.kind}${mark.name === group.name && /base|worktree/.test(mark.kind) ? " here" : ""}`, title: mark.kind,
+    }, mark.name))
+    return make("div", { class: marks.length ? "commit marked" : "commit", title: commit.message },
+      make("div", { class: "lanes" }, svg), make("div", { class: "body" }, marks.length ? make("div", { class: "marks" }, ...marks) : null, make("span", { class: "title" }, commit.message.split("\n", 1)[0])), make("code", {}, commit.id.slice(0, 7)))
+  })
+  for (const row of rows) row.firstChild.style.width = `${widest * LANE}px`
+  box.append(...rows)
+  if (found.more) box.append(make("button", { type: "button", class: "more", onclick: () => { histories.get(path).limit = limit + 30; loadHistory(path) } }, "Show more"))
+  return box
+}
+
+async function loadHistory(path) {
+  const asked = histories.get(path)
+  const response = await fetch(`/history?${new URLSearchParams({ repo: path, limit: asked.limit })}`), text = await response.text()
+  if (histories.get(path) !== asked || !response.ok || text === asked.text) return
+  Object.assign(asked, { text, found: JSON.parse(text) })
+  drawGraph()
+}
+
+function toggle(path) {
+  if (!histories.delete(path)) {
+    histories.set(path, { limit: 30, text: "", found: null })
+    loadHistory(path)
+  }
+  drawGraph()
+  $("canvas").querySelector(`.switch[data-path="${CSS.escape(path)}"]`)?.focus({ preventScroll: true })
+}
+
+let pressed = ""
+addEventListener("pointerdown", () => { pressed = getSelection().toString() }, true)
+const selecting = () => !["", pressed].includes(getSelection().toString())
+
+function pick(path, adding) {
+  const only = picked.has(path) && picked.size === 1
+  if (!path || (only && !adding)) picked.clear()
+  else if (!adding) { picked.clear(); picked.add(path) }
+  else if (!picked.delete(path)) picked.add(path)
+  if (file && picked.size && !picked.has(file.repo)) file = null
+  const focused = document.activeElement?.classList.contains("name")
+  drawGraph()
+  drawFiles()
+  if (focused) $("canvas").querySelector(`.name[data-path="${CSS.escape(path)}"]`)?.focus({ preventScroll: true })
+  showDiff()
+}
+
+function card(repo, group, tree, behind, preview) {
+  const id = commit => make("code", {}, commit.slice(0, 7))
+  const chosen = picked.has(repo.path)
+  const choose = event => {
+    if (event.target.closest(".switch, .history") || selecting()) return
+    pick(repo.path, event.metaKey || event.ctrlKey || event.shiftKey)
+  }
+  const box = make("div", { class: chosen ? "card picked" : "card", onclick: choose }, make("div", { class: "top" },
+    make("button", {
+      class: "name", type: "button", "data-path": repo.path, "aria-pressed": repo.path ? chosen : null,
+      title: repo.path ? "Show only this repository's files" : "Show the files of every repository",
+    }, title(repo, group), tree && repo.path ? ` · ${tree.name}` : preview ? ` · ${preview.name}` : ""),
+    make("button", {
+      class: "switch", type: "button", "data-path": repo.path, "aria-pressed": histories.has(repo.path),
+      title: "Commit history", "aria-label": `Commit history of ${title(repo, group)}`, onclick: () => toggle(repo.path),
+    }, clock())))
+  if (histories.get(repo.path)?.found) {
+    box.append(drawHistory(repo.path, tree ?? current() ?? state.base))
+    return box
+  }
+  const made = repo.commits?.length ? repo.commits : tree && repo.path ? [] : [repo]
+  for (const commit of made) {
+    box.append(make("div", { class: "message" }, flow(commit.message)))
+    if (made.length > 1) box.append(facts(id(commit.id)))
+  }
+  box.append(facts(
+    preview ? `preview in ${preview.repos.map(path => leaf(path) || group.name).join(", ")}` : "",
+    made.length > 1 ? "" : id(repo.id),
+    repo.uncommitted ? `${count(repo.uncommitted, "uncommitted file")}` : "",
+    repo.recorded ? "" : "not recorded",
+    repo.snapshot ? `on top of “${repo.snapshot.split("\n", 1)[0]}”` : "",
+    repo.behind ? `${repo.behind} behind ${state.base.name}` : "",
+    behind ? `${current().name} is ${behind} behind` : ""))
+  return box
+}
+
+function drawGraph() {
+  const tree = current(), canvas = $("canvas"), arrows = []
+  const scrolled = new Map([...canvas.querySelectorAll(".history")].map(box => [box.dataset.path, box.scrollTop]))
+  const branch = repo => {
+    const over = tree?.repos.find(other => other.path === repo.path)
+    const layered = over && (over.changed || !repo.path)
+    const { preview } = state, attached = preview && !tree && !repo.path
+    const own = preview?.repos.includes(repo.path) ? { ...repo, recorded: true } : repo
+    const stack = make("div", { class: layered ? "stack layered" : attached ? "stack layered preview" : "stack" },
+      layered || attached ? make("div", { class: "under" }) : null,
+      layered ? card(over, tree, tree) : card(own, state.base, null, over?.behind, attached ? preview : null))
+    const below = state.base.repos.filter(child => child.parent === repo.path).map(child => {
+      const [element, target, top] = branch(child)
+      arrows.push([stack, target, top.recorded])
+      return element
+    })
+    return [make("div", { class: "branch" }, stack, below.length ? make("div", { class: "children" }, ...below) : null), stack, layered ? over : own]
+  }
+  const root = branch(state.base.repos[0])[0]
+  canvas.replaceChildren(root)
+  const space = "http://www.w3.org/2000/svg", svg = document.createElementNS(space, "svg")
+  svg.setAttribute("aria-hidden", "true")
+  const origin = canvas.getBoundingClientRect()
+  for (const [from, to, recorded] of arrows) {
+    const start = from.getBoundingClientRect(), end = to.getBoundingClientRect()
+    const x = start.right - origin.left, y = start.top - origin.top + 26
+    const X = end.left - origin.left, Y = end.top - origin.top + 26, bend = (X - x) / 2
+    const path = document.createElementNS(space, "path")
+    path.setAttribute("d", `M${x} ${y}C${x + bend} ${y} ${X - bend} ${Y} ${X} ${Y}`)
+    if (!recorded) path.setAttribute("class", "loose")
+    svg.append(path)
+  }
+  canvas.append(svg)
+  for (const box of canvas.querySelectorAll(".history")) box.scrollTop = scrolled.get(box.dataset.path) ?? 0
+}
+
+function drawFiles() {
+  const tree = current(), group = tree ?? state.base, sections = []
+  const chosen = state.base.repos.filter(repo => picked.has(repo.path)).map(repo => leaf(repo.path)).join(", ")
+  if (chosen) sections.push(make("div", { id: "filter" }, make("span", {}, `Only ${chosen}`), make("button", { type: "button", onclick: () => pick("") }, "Show all")))
+  const before = sections.length
+  for (const repo of group.repos.filter(repo => repo.files.length && (!picked.size || picked.has(repo.path)))) {
+    sections.push(make("h2", {}, `${title(repo, group)} · ${repo.files.length}`))
+    for (const each of repo.files) {
+      const open = () => { file = { repo: repo.path, file: each.path }; drawFiles(); showDiff() }
+      const row = make("div", {
+        class: "file", role: "button", tabindex: "0", title: each.from ? `from ${each.from}` : null,
+        "aria-current": file?.repo === repo.path && file.file === each.path,
+        onclick: () => { if (!selecting()) open() },
+      }, make("code", { class: "quiet" }, each.state), make("span", { class: "path" }, each.path),
+      each.state === "U" ? make("span", { class: "bad" }, "conflict") : tree && each.uncommitted ? make("span", { class: "quiet" }, "uncommitted") : null)
+      row.onkeydown = event => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); open() } }
+      sections.push(row)
+    }
+  }
+  if (sections.length === before) sections.push(make("p", { class: "quiet" },
+    tree?.creating ? "This worktree is still being created." : tree ? `Nothing differs from ${state.base.name}.` : state.preview ? "No edits since the preview was attached." : "No uncommitted changes."))
+  const top = $("files").scrollTop, focused = document.activeElement?.classList.contains("file")
+  $("files").replaceChildren(...sections)
+  $("files").scrollTop = top
+  if (focused) $("files").querySelector("[aria-current=true]")?.focus({ preventScroll: true })
+}
+
+function drawDiff(text, message) {
+  if (message != null) return $("diff").replaceChildren(make("div", { class: "text" }, message))
+  const lines = [], start = text.search(/^@@/m)
+  for (const line of (start < 0 ? text : text.slice(start)).trimEnd().split("\n")) {
+    const kind = line.startsWith("@@") ? "place" : line.startsWith("+") ? "added" : line.startsWith("-") ? "removed" : null
+    lines.push(make("div", { class: kind ? `code ${kind}` : "code" }, line || " "))
+  }
+  $("diff").replaceChildren(...lines)
+}
+
+async function showDiff() {
+  if (!file) {
+    const any = (current() ?? state.base).repos.some(repo => repo.files.length)
+    shown = ""
+    return drawDiff("", any ? "Choose a file to see its diff." : "")
+  }
+  const asked = file
+  const query = new URLSearchParams({ ...(current() ? { worktree: selected } : {}), ...asked })
+  const response = await fetch(`/diff?${query}`), text = await response.text()
+  if (asked !== file) return
+  const next = `${query}\n${response.status}\n${text}`
+  if (next === shown) return
+  const same = shown.startsWith(`${query}\n`)
+  shown = next
+  drawDiff(text, response.status === 404 ? "This file no longer differs." : response.ok ? null : text)
+  if (!same) $("diff").scrollTo(0, 0)
+}
+
+function draw() {
+  $("graph").hidden = $("rows").hidden = $("work").hidden = !state.base
+  if (!state.base) return
+  drawTabs()
+  drawGraph()
+  drawFiles()
+}
+
+async function refresh() {
+  const response = await fetch("/worktrees"), text = await response.text()
+  if (!response.ok) throw new Error(text)
+  if (text !== latest) {
+    latest = text
+    state = JSON.parse(text)
+    for (const path of picked) if (!state.base?.repos.some(repo => repo.path === path)) picked.delete(path)
+    if (selected && !current()) { selected = file = null; history.replaceState(null, "", location.pathname) }
+    draw()
+  }
+  $("notice").textContent = state.base ? "" : `There is no base repository in ${state.root} yet.`
+  if (state.base) await Promise.all([showDiff(), ...[...histories.keys()].map(loadHistory)])
+}
+
+async function watch() {
+  if (!document.hidden) {
+    try { await refresh() } catch (error) { $("notice").textContent = `Not updating: ${error.message}` }
+  }
+  setTimeout(watch, 2000)
+}
+
+function ask(heading, detail, action, run) {
+  $("heading").textContent = heading
+  $("detail").replaceChildren(...detail)
+  $("problem").textContent = ""
+  $("confirm").textContent = action.label
+  $("confirm").hidden = !run
+  $("cancel").textContent = run ? "Cancel" : "Close"
+  submit = run && (async () => {
+    $("problem").textContent = ""
+    $("confirm").disabled = $("cancel").disabled = true
+    $("confirm").textContent = action.busy
+    try {
+      await run()
+      $("dialog").close()
+    } catch (error) {
+      $("problem").textContent = error.message
+    }
+    $("confirm").disabled = $("cancel").disabled = false
+    $("confirm").textContent = action.label
+  })
+  $("dialog").showModal()
+}
+
+async function send(path, body) {
+  const response = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) })
+  const answer = await response.json()
+  if (!response.ok) throw new Error(answer.error.replaceAll(`${state.root}/`, ""))
+}
+
+$("form").onsubmit = event => { event.preventDefault(); if (!$("confirm").disabled) submit?.() }
+$("cancel").onclick = () => $("dialog").close()
+$("dialog").oncancel = event => { if ($("confirm").disabled) event.preventDefault() }
+
+const option = (id, text) => {
+  const box = make("input", { type: "checkbox", id })
+  return [box, make("label", { class: "option" }, box, text)]
+}
+
+$("fork").onclick = () => {
+  const base = state.base, loose = base.repos.reduce((sum, repo) => sum + repo.uncommitted, 0)
+  const name = make("input", { type: "text", id: "name", autocomplete: "off", autocapitalize: "off", spellcheck: "false" })
+  const [bring, bringing] = option("bring", `Bring the ${count(loose, "uncommitted file")} in ${base.name}`)
+  const message = make("input", { type: "text", id: "message", autocomplete: "off" })
+  const naming = make("div", { class: "inner" }, make("label", { for: "message" }, "Commit message for the snapshot"), message)
+  const missing = make("p", {})
+  let named = false
+  const update = () => {
+    naming.hidden = !bring.checked
+    if (!named) message.value = `Snapshot for ${name.value.trim() || "…"}`
+    const left = base.repos.filter(repo => !repo.recorded && !(bring.checked && repo.uncommitted)).map(repo => leaf(repo.path))
+    missing.hidden = !left.length
+    missing.textContent = `${base.name} has not recorded the latest commits of ${left.join(", ")}, so they will not be in it.`
+  }
+  name.oninput = bring.onchange = update
+  message.oninput = () => { named = message.value.trim() !== "" }
+  update()
+  ask("Create a worktree", [
+    make("label", { for: "name" }, "Name, also used for its branch"), name,
+    make("p", { class: "quiet" }, `It starts from the commits ${base.name} records.`),
+    ...(loose ? [bringing, naming] : []), missing,
+  ], { label: "Create", busy: "Creating…" }, async () => {
+    const wanted = name.value.trim()
+    if (!wanted) { name.focus(); throw new Error("Enter a name first.") }
+    update()
+    await send("/worktrees", { name: wanted, ...(bring.checked && loose ? { snapshot: message.value } : {}) })
+    await refresh()
+    select(wanted)
+  })
+  name.focus()
+}
+
+$("merge").onclick = () => {
+  const tree = current(), base = state.base.name
+  const changed = tree.repos.filter(repo => repo.commits.length), loose = tree.repos.filter(repo => repo.uncommitted)
+  const list = (repos, text) => make("ul", {}, ...repos.map(repo => make("li", {}, title(repo, tree), make("span", { class: "quiet" }, text(repo)))))
+  const heading = `Merge ${tree.name} into ${base}`
+  if (loose.length) return ask(heading, [
+    make("p", {}, "These uncommitted files have to be committed or discarded first."),
+    list(loose, repo => count(repo.uncommitted, "file")),
+  ], { label: "" })
+  const carried = changed.filter(repo => repo.snapshot)
+  const [squash, squashing] = option("squash", "Squash into one commit in each repository")
+  const [drop, dropping] = option("drop", "Delete the worktree afterwards")
+  ask(heading, [
+    list(changed, repo => count(repo.commits.length, "commit")),
+    carried.length ? make("p", {}, `The files brought along from ${base} are committed there first, as “${carried[0].snapshot.split("\n", 1)[0]}”, in ${carried.map(repo => title(repo, tree)).join(", ")}. Anything edited since stays uncommitted.`) : null,
+    squashing, dropping,
+  ].filter(Boolean), { label: "Merge", busy: "Merging…" }, async () => {
+    try { await send("/merge", { name: tree.name, squash: squash.checked, delete: drop.checked }) } finally { await refresh() }
+  })
+}
+
+$("attach").onclick = () => {
+  const tree = current(), base = state.base.name, loose = state.base.repos.reduce((sum, repo) => sum + repo.uncommitted, 0)
+  const [aside, setting] = option("aside", `Set the ${count(loose, "uncommitted file")} in ${base} aside meanwhile`)
+  ask(`Preview ${tree.name} on ${base}`, [
+    make("ul", {}, ...tree.repos.filter(repo => repo.changed).map(repo => make("li", {}, title(repo, tree), make("span", { class: "quiet" },
+      [repo.commits.length ? count(repo.commits.length, "commit") : "", repo.uncommitted ? count(repo.uncommitted, "uncommitted file") : ""].filter(Boolean).join(", "))))),
+    make("p", {}, `These changes are put on top of ${base}, on a temporary branch, so you can build and test there. Detaching puts ${base} back exactly as it is now, uncommitted files included.`),
+    loose ? setting : null,
+  ].filter(Boolean), { label: "Attach", busy: "Attaching…" }, async () => {
+    try { await send("/attach", { name: tree.name, aside: aside.checked }) } finally { await refresh() }
+  })
+}
+
+function end(updating) {
+  const { name, repos } = state.preview, base = state.base.name
+  const edited = state.base.repos.filter(repo => repos.includes(repo.path) && repo.files.length)
+  const [keep, keeping] = option("keep", `Commit them to ${name}`)
+  const message = make("input", { type: "text", id: "message", autocomplete: "off", value: `Edits from testing ${name}` })
+  const naming = make("div", { class: "inner" }, make("label", { for: "message" }, "Commit message"), message)
+  const losing = make("p", { class: "bad" }, "They will be thrown away.")
+  const outcome = updating ? `${base} then shows ${name} as it is now.` : `${base} goes back to how it was before the preview.`
+  keep.checked = true
+  keep.onchange = () => { naming.hidden = !keep.checked; losing.hidden = keep.checked }
+  keep.onchange()
+  ask(updating ? `Update the preview of ${name}` : `Detach ${name}`, edited.length ? [
+    make("p", {}, `You edited these while testing. ${outcome}`),
+    make("ul", {}, ...edited.map(repo => make("li", {}, title(repo, state.base), make("span", { class: "quiet" }, count(repo.files.length, "file"))))),
+    keeping, naming, losing,
+  ] : [make("p", {}, outcome)],
+  updating ? { label: "Update", busy: "Updating…" } : { label: "Detach", busy: "Detaching…" }, async () => {
+    const body = !edited.length ? {} : keep.checked ? { message: message.value } : { discard: true }
+    try { await send(updating ? "/update" : "/detach", body) } finally { await refresh() }
+  })
+}
+
+$("detach").onclick = () => end(false)
+$("update").onclick = () => end(true)
+
+$("delete").onclick = () => {
+  const tree = current(), base = state.base.name
+  ask(`Delete ${tree.name}`, [
+    make("p", {}, `It has no uncommitted files and no commits that ${base} lacks. Its folder is deleted, including anything built in it.`),
+  ], { label: "Delete", busy: "Deleting…" }, async () => {
+    try { await send("/delete", { name: tree.name }) } finally { await refresh() }
+  })
+}
+
+function separate(bar, pane, side, position, least, most) {
+  const size = () => pane.getBoundingClientRect()[side]
+  const resize = wanted => {
+    const value = Math.round(Math.max(least, Math.min(wanted, most())))
+    document.documentElement.style.setProperty(`--${pane.id}`, `${value}px`)
+    localStorage.setItem(pane.id, value)
+    bar.setAttribute("aria-valuenow", value)
+  }
+  const saved = Number(localStorage.getItem(pane.id))
+  if (saved) resize(saved)
+  let grip = 0
+  bar.onpointerdown = event => {
+    event.preventDefault()
+    grip = event[position] - size()
+    bar.setPointerCapture(event.pointerId)
+  }
+  bar.onpointermove = event => { if (bar.hasPointerCapture(event.pointerId)) resize(event[position] - grip) }
+  bar.onkeydown = event => {
+    const step = { ArrowUp: -20, ArrowLeft: -20, ArrowDown: 20, ArrowRight: 20 }[event.key]
+    if (step) { event.preventDefault(); resize(size() + step) }
+  }
+}
+separate($("rows"), $("graph"), "height", "clientY", 80, () => innerHeight - 140)
+separate($("columns"), $("files"), "width", "clientX", 160, () => innerWidth - 240)
+
+onhashchange = () => { if (state?.base) select(decodeURIComponent(location.hash.slice(1)) || null) }
+watch()
+</script>
+</html>
