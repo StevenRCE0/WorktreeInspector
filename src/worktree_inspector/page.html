@@ -295,8 +295,8 @@ addEventListener("pointerdown", () => { pressed = getSelection().toString() }, t
 const selecting = () => !["", pressed].includes(getSelection().toString())
 
 function pick(path, adding) {
-  const only = picked.has(path) && picked.size === 1
-  if (!path || (only && !adding)) picked.clear()
+  if (!adding && picked.size === 1 && picked.has(path)) return
+  if (!path) picked.clear()
   else if (!adding) { picked.clear(); picked.add(path) }
   else if (!picked.delete(path)) picked.add(path)
   if (file && picked.size && !picked.has(file.repo)) file = null
@@ -640,6 +640,7 @@ function separate(bar, pane, side, position, least, most) {
     if (step) { event.preventDefault(); resize(size() + step) }
   }
 }
+$("graph").onclick = event => { if (picked.size && !event.target.closest(".card") && !selecting()) pick("") }
 separate($("rows"), $("graph"), "height", "clientY", 80, () => innerHeight - 140)
 separate($("columns"), $("files"), "width", "clientX", 160, () => innerWidth - 240)
 
