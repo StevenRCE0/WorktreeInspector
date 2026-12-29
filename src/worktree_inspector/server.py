@@ -20,8 +20,9 @@ WEBSOCKET = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 CHANGED = b"\x81\x00"
 CLOSED = b"\x88\x00"
 FIELDS = {"name": str, "snapshot": str, "squash": bool, "delete": bool, "message": str, "discard": bool, "aside": bool}
+ICONS = {"/favicon.ico": "image/x-icon", "/favicon.svg": "image/svg+xml", "/apple-touch-icon.png": "image/png"}
 POLICY = (
-    "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; "
+    "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; img-src 'self'; "
     "base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
 )
 
@@ -44,6 +45,8 @@ class Handler(BaseHTTPRequestHandler):
             match url.path:
                 case "/":
                     self.respond(200, "text/html", files(__package__).joinpath("page.html").read_text())
+                case icon if icon in ICONS:
+                    self.respond(200, ICONS[icon], files(__package__).joinpath(icon[1:]).read_bytes())
                 case "/about":
                     self.answer(200, {"root": str(self.layout.root), "base": self.layout.base, "code": self.started, "host": self.server.host})
                 case "/worktrees":
@@ -130,11 +133,11 @@ class Handler(BaseHTTPRequestHandler):
     def answer(self, status: int, body: dict) -> None:
         self.respond(status, "application/json", json.dumps(body))
 
-    def respond(self, status: int, kind: str, body: str) -> None:
-        data = body.encode(errors="replace")
+    def respond(self, status: int, kind: str, body: str | bytes) -> None:
+        data = body if isinstance(body, bytes) else body.encode(errors="replace")
         try:
             self.send_response(status)
-            self.send_header("Content-Type", f"{kind}; charset=utf-8")
+            self.send_header("Content-Type", kind if isinstance(body, bytes) else f"{kind}; charset=utf-8")
             self.send_header("Content-Length", str(len(data)))
             self.send_header("Content-Security-Policy", POLICY)
             self.send_header("Cache-Control", "no-store")

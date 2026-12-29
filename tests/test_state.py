@@ -1,10 +1,12 @@
 import json
+import re
 import socket
 import threading
 import unittest
 import urllib.error
 import urllib.parse
 import urllib.request
+from pathlib import Path
 from unittest import mock
 
 from case import Case
@@ -225,6 +227,14 @@ class Server(Case):
         for body in [{}, [], {"name": 1}, {"name": "x", "squash": "yes"}, {"name": "x", "delete": 1}, {"name": "x", "snapshot": 1}]:
             with self.subTest(body=body):
                 self.assertEqual(self.ask("/worktrees", body)[0], 400)
+
+    def test_serves_the_icons_the_page_links(self) -> None:
+        links = re.findall(r'<link rel="[a-z-]*icon" href="([^"]+)"', self.ask("/")[1])
+        self.assertEqual({f"/{link}" for link in links}, set(server.ICONS))
+        for path, kind in server.ICONS.items():
+            with self.subTest(path=path), urllib.request.urlopen(self.address + path) as response:
+                self.assertEqual(response.headers["Content-Type"], kind)
+                self.assertEqual(response.read(), (Path(server.__file__).parent / path[1:]).read_bytes())
 
     def test_also_listens_on_another_address(self) -> None:
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
