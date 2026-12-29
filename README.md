@@ -2,6 +2,8 @@
 
 Worktrees for several git repos at once, so each agent can work in its own complete copy. A local page shows what every worktree changed, and creates, previews, merges and deletes them.
 
+![A worktree with changes in two repos, and the diff of one file](docs/worktree.png)
+
 ## Install
 
 ```bash
