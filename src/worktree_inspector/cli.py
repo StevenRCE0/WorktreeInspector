@@ -19,7 +19,7 @@ def workspace(folder: Path, base: str) -> Layout:
 def arguments() -> argparse.Namespace:
     parser = argparse.ArgumentParser(prog="worki", description="Without a command, opens the page, starting it if needed.")
     parser.add_argument("--base", default="Main", help="the repository the worktrees start from")
-    parser.set_defaults(folder=".")
+    parser.set_defaults(folder=".", host=None)
     inside = argparse.ArgumentParser(add_help=False)
     inside.add_argument("--in", dest="folder", default=".", metavar="FOLDER", help="the workspace, the current folder by default")
     commands = parser.add_subparsers(dest="command")
@@ -30,6 +30,8 @@ def arguments() -> argparse.Namespace:
     ]:
         page = commands.add_parser(command, help=purpose)
         page.add_argument("folder", nargs="?", default=".", help="the workspace, the current folder by default")
+        if command != "stop":
+            page.add_argument("--host", metavar="ADDRESS", help="also listen on this address, or 0.0.0.0 for all; anyone who can reach it can use the page")
         if command == "serve":
             page.add_argument("--port", type=int, default=5190)
 
@@ -70,7 +72,7 @@ def main() -> None:
         layout = workspace(Path(options.folder).resolve(), options.base)
         match options.command:
             case None | "open":
-                print(process.open_page(layout))
+                print(process.open_page(layout, options.host))
             case "stop":
                 process.stop(layout)
             case "create":
@@ -93,7 +95,7 @@ def main() -> None:
             case "build":
                 sys.exit(xcode.build(layout, options.name, options.arguments))
             case "serve":
-                server.serve(layout, options.port)
+                server.serve(layout, options.port, options.host or process.HOST)
     except (Refused, GitError, subprocess.CalledProcessError) as error:
         sys.exit(f"worki: {error}")
     except KeyboardInterrupt:

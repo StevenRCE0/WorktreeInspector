@@ -1,4 +1,5 @@
 import json
+import socket
 import threading
 import unittest
 import urllib.error
@@ -225,11 +226,32 @@ class Server(Case):
             with self.subTest(body=body):
                 self.assertEqual(self.ask("/worktrees", body)[0], 400)
 
-    def test_answers_this_mac_only(self) -> None:
-        self.assertEqual(self.ask("/worktrees", Host="evil.example")[0], 403)
+    def test_also_listens_on_another_address(self) -> None:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
+            try:
+                probe.connect(("192.0.2.1", 9))
+            except OSError:
+                self.skipTest("this Mac has no network")
+            own = probe.getsockname()[0]
+        for host in [own, "0.0.0.0"]:
+            running = server.bind(self.layout, 0, host)
+            threading.Thread(target=running.serve_forever, daemon=True).start()
+            self.addCleanup(running.server_close)
+            self.addCleanup(running.shutdown)
+            for address in ["127.0.0.1", own]:
+                with self.subTest(host=host, address=address):
+                    self.address = f"http://{address}:{running.server_address[1]}"
+                    self.assertEqual(json.loads(self.ask("/about")[1])["host"], host)
+        with self.assertRaisesRegex(operations.Refused, "cannot listen on 192.0.2.1"):
+            server.bind(self.layout, 0, "192.0.2.1")
+
+    def test_refuses_other_sites(self) -> None:
+        self.assertEqual(self.ask("/worktrees", Host="page.example.ts.net")[0], 200)
         self.assertEqual(self.ask("/worktrees", {"name": "alpha"}, Origin="https://evil.example")[0], 403)
         self.assertEqual(self.ask("/worktrees", {"name": "alpha"}, **{"Content-Type": "text/plain"})[0], 403)
         self.assertEqual(self.ask("/worktrees", {"name": "alpha"}, Origin=self.address)[0], 201)
+        proxied = {"Host": "page.example.ts.net", "Origin": "https://page.example.ts.net"}
+        self.assertEqual(self.ask("/worktrees", {"name": "beta"}, **proxied)[0], 201)
         self.assertEqual(state.snapshot(self.layout)["worktrees"][0]["name"], "alpha")
 
 

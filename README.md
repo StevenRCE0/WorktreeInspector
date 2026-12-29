@@ -22,6 +22,14 @@ worki
 
 Opens the page, starting it in the background if needed. `worki stop` stops it. `worki --help` lists the other commands.
 
+The page has no login and listens on `127.0.0.1` only. To open it from your other devices, put a private proxy such as Tailscale in front:
+
+```bash
+tailscale serve --bg 5190
+```
+
+`worki open --host <address>` also listens on another of this Mac's addresses, or on all of them with `0.0.0.0`. Anyone who can reach that address can then read, merge and delete.
+
 Every command works on the workspace around the current folder, so it also runs from inside a repo or a worktree. To name another, use `worki open <folder>`, and the same for `stop` and `serve`. The other commands take `--in <folder>`.
 
 ## Workspace

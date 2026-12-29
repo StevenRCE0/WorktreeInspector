@@ -20,7 +20,7 @@ class Workspace(Case):
 
     def test_every_command_uses_the_workspace_around_the_current_or_named_folder(self) -> None:
         self.addCleanup(os.chdir, Path.cwd())
-        with mock.patch.object(process, "open_page", lambda layout: layout.root), mock.patch("builtins.print") as printed:
+        with mock.patch.object(process, "open_page", lambda layout, host: layout.root), mock.patch("builtins.print") as printed:
             os.chdir(self.root)
             self.run_cli()
             self.run_cli("create", "alpha")
@@ -54,6 +54,9 @@ class Page(Case):
             self.assertEqual(process.ask(port, "/about")["root"], str(self.root))
             self.assertEqual(process.open_page(self.layout), address)
             self.assertEqual(opened, [address, address])
+            process.open_page(self.layout, "0.0.0.0")
+            process.open_page(self.layout)
+            self.assertEqual(process.ask(port, "/about")["host"], "0.0.0.0")
             self.assertIsNone(process.running(Layout(self.root / "elsewhere"))[0])
             with mock.patch.object(process, "code", lambda: 1), mock.patch.object(process, "start") as start:
                 process.open_page(self.layout)

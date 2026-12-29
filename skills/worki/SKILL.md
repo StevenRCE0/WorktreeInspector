@@ -88,7 +88,7 @@ A refusal changes nothing, with two exceptions: repos merged before a `merge` st
 
 ## HTTP
 
-The page's server takes the same operations as JSON, from this Mac only. `worki` prints its address.
+The page's server takes the same operations as JSON, and listens on this Mac only unless the user starts it with `--host <address>`. Never add `--host` yourself. `worki` prints its address.
 
 ```text
 GET  /worktrees                      every repo's version, per worktree, and the attached preview

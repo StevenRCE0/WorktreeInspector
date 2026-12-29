@@ -9,6 +9,7 @@ from pathlib import Path
 
 from .operations import Layout, Refused
 
+HOST = "127.0.0.1"
 PORTS = range(5190, 5200)
 LOG = Path.home() / "Library/Logs/WorktreeInspector.log"
 
@@ -19,7 +20,7 @@ def code() -> int:
 
 def ask(port: int, path: str, body: dict | None = None) -> dict | None:
     data = None if body is None else json.dumps(body).encode()
-    request = urllib.request.Request(f"http://127.0.0.1:{port}{path}", data, {"Content-Type": "application/json"})
+    request = urllib.request.Request(f"http://{HOST}:{port}{path}", data, {"Content-Type": "application/json"})
     try:
         with urllib.request.urlopen(request, timeout=20) as response:
             return json.load(response)
@@ -45,26 +46,27 @@ def running(layout: Layout) -> tuple[int | None, dict, int | None]:
     return None, {}, free
 
 
-def open_page(layout: Layout) -> str:
+def open_page(layout: Layout, host: str | None = None) -> str:
     port, about, free = running(layout)
-    if port and about["code"] != code():
+    host = host or about.get("host", HOST)
+    if port and (about["code"], about.get("host", HOST)) != (code(), host):
         stop(layout)
         free, port = port, None
     if port is None:
         if free is None:
             raise Refused(f"ports {PORTS[0]} to {PORTS[-1]} are all in use")
         port = free
-        start(layout, port)
-    address = f"http://127.0.0.1:{port}"
+        start(layout, port, host)
+    address = f"http://{HOST}:{port}"
     webbrowser.open(address)
     return address
 
 
-def start(layout: Layout, port: int) -> None:
+def start(layout: Layout, port: int, host: str) -> None:
     LOG.parent.mkdir(parents=True, exist_ok=True)
     with LOG.open("w") as log:
         server = subprocess.Popen(
-            [sys.executable, "-P", "-m", __package__, "--base", layout.base, "serve", str(layout.root), "--port", str(port)],
+            [sys.executable, "-P", "-m", __package__, "--base", layout.base, "serve", str(layout.root), "--port", str(port), "--host", host],
             stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True,
         )
     for _ in range(100):

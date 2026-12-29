@@ -7,14 +7,14 @@ import threading
 from functools import partial
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib.resources import files
+from socketserver import ThreadingTCPServer
 from urllib.parse import parse_qs, urlsplit
 
 from . import operations, preview, state, watch
 from .git import GitError
 from .operations import Layout, Refused
-from .process import code
+from .process import HOST, code
 
-HOST = "127.0.0.1"
 LARGEST_BODY = 10_000
 WEBSOCKET = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 CHANGED = b"\x81\x00"
@@ -31,15 +31,13 @@ class Handler(BaseHTTPRequestHandler):
         self.layout, self.started = layout, started
         super().__init__(*args)
 
-    def local(self) -> bool:
-        port = self.server.server_address[1]
-        hosts = {f"{HOST}:{port}", f"localhost:{port}"}
+    def own(self) -> bool:
         origin = self.headers.get("Origin")
-        return self.headers.get("Host") in hosts and (origin is None or origin.removeprefix("http://") in hosts)
+        return origin is None or urlsplit(origin).netloc == self.headers.get("Host")
 
     def do_GET(self) -> None:
-        if not self.local():
-            return self.respond(403, "text/plain", "This page is only served to this Mac.")
+        if not self.own():
+            return self.respond(403, "text/plain", "Requests from other sites are refused.")
         url = urlsplit(self.path)
         query = {key: values[0] for key, values in parse_qs(url.query, keep_blank_values=True).items()}
         try:
@@ -47,7 +45,7 @@ class Handler(BaseHTTPRequestHandler):
                 case "/":
                     self.respond(200, "text/html", files(__package__).joinpath("page.html").read_text())
                 case "/about":
-                    self.answer(200, {"root": str(self.layout.root), "base": self.layout.base, "code": self.started})
+                    self.answer(200, {"root": str(self.layout.root), "base": self.layout.base, "code": self.started, "host": self.server.host})
                 case "/worktrees":
                     self.answer(200, state.snapshot(self.layout))
                 case "/changes":
@@ -86,8 +84,8 @@ class Handler(BaseHTTPRequestHandler):
                 self.server.listeners.discard(self.connection)
 
     def do_POST(self) -> None:
-        if not self.local() or self.headers.get_content_type() != "application/json":
-            return self.answer(403, {"error": "Only JSON requests from this Mac are accepted."})
+        if not self.own() or self.headers.get_content_type() != "application/json":
+            return self.answer(403, {"error": "Only JSON requests from the page itself are accepted."})
         try:
             body = json.loads(self.rfile.read(min(int(self.headers.get("Content-Length", 0)), LARGEST_BODY)))
             if not isinstance(body, dict) or any(type(value) is not FIELDS.get(key) for key, value in body.items()):
@@ -149,9 +147,23 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
 
+class Door(ThreadingTCPServer):
+    allow_reuse_address = True
+    daemon_threads = True
+
+
 class Server(ThreadingHTTPServer):
-    def __init__(self, layout: Layout, port: int) -> None:
+    def __init__(self, layout: Layout, port: int, host: str = HOST) -> None:
         super().__init__((HOST, port), partial(Handler, layout, code()))
+        self.host, self.door = host, None
+        if host != HOST:
+            try:
+                self.door = Door((host, self.server_address[1]), None)
+            except OSError as error:
+                super().server_close()
+                raise Refused(f"cannot listen on {host}: {error.strerror}") from error
+            self.door.finish_request = self.finish_request
+            threading.Thread(target=self.door.serve_forever, daemon=True).start()
         self.layout, self.listeners, self.listening = layout, set(), threading.Lock()
         self.watch = watch.Watch([layout.main.path, layout.worktrees], self.changed)
 
@@ -167,14 +179,17 @@ class Server(ThreadingHTTPServer):
 
     def server_close(self) -> None:
         self.watch.stop()
+        if self.door:
+            self.door.shutdown()
+            self.door.server_close()
         super().server_close()
 
 
-def bind(layout: Layout, port: int) -> Server:
-    return Server(layout, port)
+def bind(layout: Layout, port: int, host: str = HOST) -> Server:
+    return Server(layout, port, host)
 
 
-def serve(layout: Layout, port: int) -> None:
-    with bind(layout, port) as server:
+def serve(layout: Layout, port: int, host: str = HOST) -> None:
+    with bind(layout, port, host) as server:
         print(f"http://{HOST}:{server.server_address[1]}", flush=True)
         server.serve_forever()
