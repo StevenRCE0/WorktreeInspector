@@ -51,10 +51,11 @@ header button:focus-visible { outline-offset: -2px; }
 #notice:empty { display: none; }
 #graph { flex: none; height: clamp(80px, var(--graph, 56vh), calc(100vh - 140px)); overflow: auto; background: var(--ground); }
 .separator { position: relative; flex: none; background: var(--line); touch-action: none; }
-.separator::before { content: ""; position: absolute; inset: -4px; z-index: 1; }
+.separator::before { content: ""; position: absolute; inset: -4px 0; z-index: 1; }
 .separator:hover, .separator:active { background: var(--ink); }
 #rows { height: 1px; cursor: row-resize; }
 #columns { cursor: col-resize; }
+#columns::before { inset: 0 -4px; }
 #canvas { position: relative; width: max-content; padding: 20px 30px 30px 20px; }
 #canvas > svg { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
 #canvas > svg path { fill: none; stroke: var(--quiet); stroke-opacity: .55; }
