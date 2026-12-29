@@ -90,6 +90,33 @@ def descend(tree: Repo, source: Repo) -> Iterator[tuple[Repo, Repo]]:
         yield pair
 
 
+def branch(name: str) -> str:
+    return f"preview/{name}"
+
+
+@dataclass(frozen=True)
+class Source:
+    path: str
+    repo: Repo
+    head: str
+    recorded: str | None
+    shown: dict | None
+
+    def dirty(self) -> bool:
+        return self.shown["before"] != self.head if self.shown else self.repo.dirty()
+
+
+def beneath(main: Repo, shown: dict[str, dict], path: str = "", recorded: str | None = None) -> Iterator[Source]:
+    repo, entry = main.child(path), shown.get(path)
+    if not (repo.path / ".git").exists():
+        return
+    head = entry["head"] if entry else repo.head()
+    yield Source(path, repo, head, recorded, entry)
+    for module in repo.submodules(entry["before"] if entry else None):
+        link = repo.run("rev-parse", "--verify", "--quiet", f"{head}:{module.path}").stdout.strip()
+        yield from beneath(main, shown, f"{path}/{module.path}".lstrip("/"), link)
+
+
 @dataclass(frozen=True)
 class Layout:
     root: Path
@@ -139,6 +166,14 @@ class Layout:
     def preview(self) -> dict | None:
         return json.loads(self.record.read_text()) if self.record.is_file() else None
 
+    def shown(self) -> dict[str, dict]:
+        preview = self.preview() or {"name": "", "repos": []}
+        return {
+            entry["path"]: {**entry, "temporary": branch(preview["name"])}
+            for entry in preview["repos"]
+            if self.main.child(entry["path"]).branch() != entry["branch"]
+        }
+
     def settled(self) -> None:
         preview = self.preview()
         if preview:
@@ -158,22 +193,21 @@ class Layout:
 
 @recorded("create")
 def create(layout: Layout, name: str, snapshot: str | None = None) -> Path:
-    layout.settled()
     main, tree = layout.main, layout.tree(name)
     if tree.path.exists():
         raise Refused(f"{tree.path} already exists")
-    sources = [main, *(source for source, _ in descend(main, main))]
+    sources = list(beneath(main, layout.shown()))
     for source in sources:
-        if source.exists(f"refs/heads/{name}") or source.git("for-each-ref", f"refs/worktrees/{name}/"):
-            raise Refused(f"{source.path} already has commits under the name {name}")
+        if source.repo.exists(f"refs/heads/{name}") or source.repo.git("for-each-ref", f"refs/worktrees/{name}/"):
+            raise Refused(f"{source.repo.path} already has commits under the name {name}")
     if snapshot is not None:
         snapshot = snapshot.strip()
         if not snapshot:
             raise Refused("the snapshot needs a commit message")
         for source in sources:
-            if CONFLICTS & set(source.uncommitted().values()):
-                raise Refused(f"unresolved conflicts in {source.path}")
-    moved = [line for line in main.git("submodule", "status", "--recursive").splitlines() if line.startswith("+")]
+            if not source.shown and CONFLICTS & set(source.repo.uncommitted().values()):
+                raise Refused(f"unresolved conflicts in {source.repo.path}")
+    moved = [f"+{source.head} {source.path}" for source in sources if source.recorded not in {None, source.head}]
     if moved:
         print(f"{layout.base} has not recorded these checkouts; the worktree starts from the recorded commits:", file=sys.stderr)
         print("\n".join(moved), file=sys.stderr)
@@ -181,22 +215,24 @@ def create(layout: Layout, name: str, snapshot: str | None = None) -> Path:
         for source in sources:
             if snapshot is not None and source.dirty():
                 capture(source, name, snapshot)
-        start = main.commit(brought(name)) or "HEAD"
+        start = main.commit(brought(name)) or sources[0].head
         main.git("worktree", "add", "--quiet", "--lock", "--reason", CREATING, "-b", name, str(tree.path), start)
-        fill(tree, main, name)
-        include(tree, main)
+        fill(tree, main, name, {source.repo.path: source.shown for source in sources if source.shown})
+        include(tree, sources)
         main.git("worktree", "unlock", str(tree.path))
     except BaseException:
         main.run("worktree", "remove", "--force", "--force", str(tree.path))
         main.run("branch", "--quiet", "-D", name)
         for source in sources:
-            source.run("update-ref", "-d", brought(name))
+            source.repo.run("update-ref", "-d", brought(name))
         raise
     return tree.path
 
 
-def capture(source: Repo, name: str, message: str) -> None:
-    source.git("update-ref", brought(name), freeze(source, message))
+def capture(source: Source, name: str, message: str) -> None:
+    repo, shown = source.repo, source.shown
+    files = f"{shown['before']}^{{tree}}" if shown else contents(repo)
+    repo.git("update-ref", brought(name), repo.git("commit-tree", files, "-p", source.head, "-m", message))
 
 
 def freeze(source: Repo, message: str) -> str:
@@ -215,7 +251,7 @@ def contents(source: Repo) -> str:
         return scratch.git("write-tree")
 
 
-def fill(tree: Repo, source: Repo, name: str) -> None:
+def fill(tree: Repo, source: Repo, name: str, shown: dict[Path, dict]) -> None:
     for module in tree.submodules():
         copy, original = tree.child(module.path), source.child(module.path)
         if not (original.path / ".git").exists():
@@ -236,17 +272,49 @@ def fill(tree: Repo, source: Repo, name: str) -> None:
             copy.git("fetch", "--quiet", "--no-recurse-submodules", str(original.path), brought(name))
             start = "FETCH_HEAD"
         copy.git("switch", "--quiet", "-c", name, start)
-        fill(copy, original, name)
+        if original.path in shown:
+            forget(copy, shown[original.path])
+        fill(copy, original, name, shown)
 
 
-def include(tree: Repo, main: Repo) -> None:
+def forget(copy: Repo, shown: dict) -> None:
+    remote, own, temporary = copy.git("remote"), shown["branch"], shown["temporary"]
+    copy.git("symbolic-ref", f"refs/remotes/{remote}/HEAD", f"refs/remotes/{remote}/{own}")
+    copy.git("update-ref", "-d", f"refs/remotes/{remote}/{temporary}")
+    if copy.exists(f"refs/heads/{temporary}"):
+        copy.git("branch", "--quiet", "-D", temporary)
+        copy.git("branch", "--quiet", "--track", own, f"{remote}/{own}")
+
+
+def include(tree: Repo, sources: list[Source]) -> None:
+    main, shown = sources[0].repo, sources[0].shown
     listing = main.path / ".worktreeinclude"
-    if not listing.is_file():
-        return
-    for path in filter(None, map(str.strip, listing.read_text().splitlines())):
+    if shown:
+        text = main.run("show", f"{shown['before']}:.worktreeinclude").stdout
+    else:
+        text = listing.read_text() if listing.is_file() else ""
+    listed = list(filter(None, map(str.strip, text.splitlines())))
+    for path in listed:
         if (main.path / path).exists():
             (tree.path / path).parent.mkdir(parents=True, exist_ok=True)
             subprocess.run(["/bin/cp", "-Rc", str(main.path / path), str(tree.path / path)], check=True)
+    for source in sources:
+        if listed and source.shown:
+            before = source.shown["before"]
+            differing = source.repo.paths(before, contents(source.repo))
+            within = {file for file in differing if any(Path(source.path, file).is_relative_to(path) for path in listed)}
+            put_back(source.repo, before, within, tree.child(source.path).path)
+
+
+def put_back(source: Repo, before: str, files: set[str], folder: Path) -> None:
+    with tempfile.TemporaryDirectory() as scratch:
+        lent = replace(source, index=str(Path(scratch) / "index"))
+        lent.git("read-tree", before)
+        kept = files & set(lent.git("ls-files", "-z").split("\0"))
+        for file in files - kept:
+            (folder / file).unlink(missing_ok=True)
+        for file in kept:
+            lent.git("checkout-index", "--force", f"--prefix={folder}/", "--", file)
 
 
 @recorded("merge")

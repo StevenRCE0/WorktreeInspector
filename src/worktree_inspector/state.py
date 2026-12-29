@@ -91,6 +91,16 @@ def changes(repo: Repo, base: str, loose: dict[str, str]) -> list[dict]:
     return sorted(found.values(), key=lambda file: file["path"])
 
 
+def beneath(place: Place, entry: dict) -> dict:
+    shown, parent = place.shown, place.parent
+    head, recorded = shown["head"] if shown else entry["id"], True
+    if parent:
+        path = str(place.repo.path.relative_to(parent.repo.path))
+        above = parent.shown["head"] if parent.shown else "HEAD"
+        recorded = parent.repo.run("rev-parse", "--verify", "--quiet", f"{above}:{path}").stdout.strip() == head
+    return {"recorded": recorded, "uncommitted": len(place.repo.paths(head, shown["before"])) if shown else entry["uncommitted"]}
+
+
 def describe(place: Place) -> dict:
     repo, head, (base, behind) = place.repo, place.repo.head(), fork(place)
     loose = repo.uncommitted()
@@ -107,6 +117,8 @@ def describe(place: Place) -> dict:
         "uncommitted": len(loose),
         "files": changes(repo, base, loose),
     }
+    if place.worktree is None and (place.shown or (place.parent and place.parent.shown)):
+        entry["beneath"] = beneath(place, entry)
     if place.worktree is not None:
         span = head if base == EMPTY_TREE else f"{base}..{head}"
         entry["commits"] = [] if base == head else commits(repo, f"-{MOST_COMMITS}", span)

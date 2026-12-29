@@ -128,7 +128,6 @@ class Refuse(Preview):
         self.create("beta")
         preview.attach(self.layout, "alpha")
         for attempt in [
-            lambda: self.create("gamma"),
             lambda: self.merge("beta"),
             lambda: self.remove("beta"),
             lambda: preview.attach(self.layout, "beta"),
@@ -140,6 +139,83 @@ class Refuse(Preview):
             preview.detach(self.layout)
         with self.assertRaisesRegex(Refused, "nothing that Main lacks"):
             preview.attach(self.layout, "beta")
+
+
+class Create(Preview):
+    def about(self, name: str) -> dict:
+        tree, seen = self.root / "Worktrees" / name, {}
+        for path in [".", *REPOS, CANVAS]:
+            repo = tree / path
+            listed = git(repo, "for-each-ref", "--format=%(refname) %(symref) %(upstream) %(tree) %(parent) %(subject)", "refs/heads", "refs/remotes") if path != "." else ""
+            files = git(repo, "ls-files", "-co", "--exclude-standard").splitlines()
+            seen[path] = (
+                git(repo, "log", "--format=%T %s"),
+                git(repo, "status", "--porcelain", "--ignore-submodules=all"),
+                sorted(listed.replace(name, "NAME").splitlines()),
+                {file: (repo / file).read_bytes() for file in files if (repo / file).is_file()},
+            )
+        return seen
+
+    def prepare(self, aside: bool) -> None:
+        self.mess()
+        (self.main / ".worktreeinclude").write_text("Engine/Engine.xcframework\nLibrary/Loose.swift\nLibrary/File.swift\nLibrary/New.swift\n")
+        tree = self.agent()
+        commit(tree / "Library", "new", New="agent")
+        commit(tree, "workspace", Note="agent")
+        if aside:
+            (tree / ".worktreeinclude").write_text("Note.swift\n")
+            commit(tree, "Include something else")
+
+    def compare(self, aside: bool) -> None:
+        self.prepare(aside)
+        operations.create(self.layout, "plain")
+        operations.create(self.layout, "carrying", "Mine")
+        before = self.picture()
+        preview.attach(self.layout, "alpha", aside=aside)
+        self.assertIn("", self.layout.shown())
+        (self.sdk / "File.swift").write_text("edited while testing\n")
+        (self.main / CANVAS / "Fix.swift").write_text("fix\n")
+        operations.create(self.layout, "later")
+        operations.create(self.layout, "hauling", "Mine")
+        self.assertEqual(self.about("later"), self.about("plain"))
+        self.assertEqual(self.about("hauling"), self.about("carrying"))
+        self.assertTrue((self.root / "Worktrees/later/Engine/Engine.xcframework/Engine").exists())
+        during = {tree["name"]: tree for tree in state.snapshot(self.layout)["worktrees"]}
+        preview.detach(self.layout, discard=True)
+        after = {tree["name"]: tree for tree in state.snapshot(self.layout)["worktrees"]}
+        self.assertEqual(during, after)
+        for name in ["later", "hauling"]:
+            self.remove(name, discard=True)
+        self.assertEqual(self.picture(), before)
+
+    def test_starts_from_main_without_the_preview(self) -> None:
+        self.compare(aside=False)
+
+    def test_starts_from_main_while_its_own_files_are_aside(self) -> None:
+        self.compare(aside=True)
+
+    def test_the_page_knows_what_is_beneath_the_preview(self) -> None:
+        self.mess()
+        self.agent()
+        plain = {repo["path"]: (repo["uncommitted"], repo["recorded"]) for repo in state.snapshot(self.layout)["base"]["repos"]}
+        preview.attach(self.layout, "alpha", aside=True)
+        repos = state.snapshot(self.layout)["base"]["repos"]
+        own = {repo["path"]: {**repo, **repo.get("beneath", {})} for repo in repos}
+        self.assertEqual({path: (repo["uncommitted"], repo["recorded"]) for path, repo in own.items()}, plain)
+
+    def test_merges_after_the_preview_has_ended(self) -> None:
+        self.mess()
+        self.agent()
+        preview.attach(self.layout, "alpha")
+        tree = operations.create(self.layout, "beta", "Mine")
+        commit(tree / "Library", "beta", Third="beta")
+        preview.detach(self.layout)
+        self.layout.main.git("checkout", "--quiet", "--", ".worktreeinclude")
+        (self.sdk / "Other.swift").write_text("staged\nthen more\n")
+        git(self.sdk, "add", "Other.swift")
+        operations.merge(self.layout, "beta", False, delete=True)
+        self.assertEqual(git(self.sdk, "log", "-2", "--format=%s"), "beta\nMine")
+        self.assertFalse((self.sdk / "File.swift").read_text().endswith("agent\n"))
 
 
 class Aside(Preview):

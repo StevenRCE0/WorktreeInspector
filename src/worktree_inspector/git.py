@@ -84,13 +84,14 @@ class Repo:
                 next(fields)
         return found
 
-    def submodules(self) -> list[Submodule]:
-        if not (self.path / ".gitmodules").is_file():
+    def submodules(self, commit: str | None = None) -> list[Submodule]:
+        if not (commit or (self.path / ".gitmodules").is_file()):
             return []
-        listed = self.run("config", "-z", "-f", ".gitmodules", "--get-regexp", r"^submodule\..*\.path$").stdout
+        listing = ["--blob", f"{commit}:.gitmodules"] if commit else ["-f", ".gitmodules"]
+        listed = self.run("config", "-z", *listing, "--get-regexp", r"^submodule\..*\.path$").stdout
         recorded = {
             entry.split("\t", 1)[1]
-            for entry in self.git("ls-files", "-s", "-z").split("\0")
+            for entry in self.git(*(["ls-tree", "-r", "-z", commit] if commit else ["ls-files", "-s", "-z"])).split("\0")
             if entry.startswith("160000 ")
         }
         found = []

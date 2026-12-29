@@ -69,7 +69,8 @@ worki build <name> -scheme <scheme> -destination 'platform=macOS,arch=arm64' bui
 `Main/.git/preview.json` exists and names the worktree. The affected repos in `Main` are on the temporary branch `preview/<name>`, and the user's own uncommitted work in them is stored until `detach`.
 
 - Don't commit, switch branches or start other work in `Main`. Anything edited there counts as an edit to the preview.
-- `create`, `merge`, `remove` and `attach` refuse to run. Keep working in the worktree; the page offers the user an update.
+- `create` still works, and starts from `Main` as it is without the preview. `--snapshot` brings the user's own stored files, not the preview or edits made to it.
+- `merge`, `remove` and `attach` refuse to run. Keep working in the worktree; the page offers the user an update.
 - If the user edited files while testing, `detach` and `update` stop and ask. `--message "<message>"` commits those edits to the worktree, `--discard` throws them away. Let the user choose.
 
 ## While something is running

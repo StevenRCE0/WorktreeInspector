@@ -254,8 +254,9 @@ function drawTabs() {
     : `${state.base.name} is showing a preview of ${preview.name}. Test it there, then detach to put ${state.base.name} back.`
   document.title = stale ? "Update the preview? · Worktree Inspector" : "Worktree Inspector"
   const name = (button, label) => {
-    $(button).disabled = !!preview || !!ongoing
-    $(button).title = ongoing ? `${label} (${DOING[ongoing.action].toLowerCase()} ${ongoing.name} first)` : preview ? `${label} (detach the preview first)` : label
+    const blocked = preview && button !== "fork"
+    $(button).disabled = blocked || !!ongoing
+    $(button).title = ongoing ? `${label} (${DOING[ongoing.action].toLowerCase()} ${ongoing.name} first)` : blocked ? `${label} (detach the preview first)` : label
     $(button).setAttribute("aria-label", label)
   }
   name("fork", "Create a worktree")
@@ -614,7 +615,7 @@ const option = (id, text) => {
 }
 
 $("fork").onclick = () => {
-  const base = state.base, loose = base.repos.reduce((sum, repo) => sum + repo.uncommitted, 0)
+  const base = state.base, own = base.repos.map(repo => ({ ...repo, ...repo.beneath })), loose = own.reduce((sum, repo) => sum + repo.uncommitted, 0)
   const name = make("input", { type: "text", id: "name", autocomplete: "off", autocapitalize: "off", spellcheck: "false" })
   const [bring, bringing] = option("bring", `Bring the ${count(loose, "uncommitted file")} in ${base.name}`)
   const message = make("input", { type: "text", id: "message", autocomplete: "off" })
@@ -624,7 +625,7 @@ $("fork").onclick = () => {
   const update = () => {
     naming.hidden = !bring.checked
     if (!named) message.value = `Snapshot for ${name.value.trim() || "…"}`
-    const left = base.repos.filter(repo => !repo.recorded && !(bring.checked && repo.uncommitted)).map(repo => leaf(repo.path))
+    const left = own.filter(repo => !repo.recorded && !(bring.checked && repo.uncommitted)).map(repo => leaf(repo.path))
     missing.hidden = !left.length
     missing.textContent = `${base.name} has not recorded the latest commits of ${left.join(", ")}, so they will not be in it.`
   }
@@ -633,7 +634,7 @@ $("fork").onclick = () => {
   update()
   ask("Create a worktree", [
     make("label", { for: "name" }, "Name, also used for its branch"), name,
-    make("p", { class: "quiet" }, `It starts from the commits ${base.name} records.`),
+    make("p", { class: "quiet" }, `It starts from the commits ${base.name} records${state.preview ? `, without the preview of ${state.preview.name}` : ""}.`),
     ...(loose ? [bringing, naming] : []), missing,
   ], { label: "Create", busy: "Creating…" }, async () => {
     const wanted = name.value.trim()

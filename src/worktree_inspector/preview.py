@@ -7,13 +7,9 @@ from dataclasses import replace
 from pathlib import Path
 
 from .git import GitError, Repo
-from .operations import CONFLICTS, Layout, Refused, contents, descend, freeze, origin, recorded
+from .operations import CONFLICTS, Layout, Refused, branch, contents, descend, freeze, origin, recorded
 
 BEFORE, LAYER, APPLIED, EDITS = (f"refs/preview/{name}" for name in ("before", "layer", "applied", "edits"))
-
-
-def branch(name: str) -> str:
-    return f"preview/{name}"
 
 
 def pinned(repo: Repo, source: str, links: dict[str, str]) -> str:
