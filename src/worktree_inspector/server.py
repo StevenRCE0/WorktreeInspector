@@ -1,4 +1,7 @@
+import base64
+import hashlib
 import json
+import socket
 import subprocess
 import threading
 from functools import partial
@@ -6,13 +9,16 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib.resources import files
 from urllib.parse import parse_qs, urlsplit
 
-from . import operations, preview, state
+from . import operations, preview, state, watch
 from .git import GitError
 from .operations import Layout, Refused
 from .process import code
 
 HOST = "127.0.0.1"
 LARGEST_BODY = 10_000
+WEBSOCKET = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
+CHANGED = b"\x81\x00"
+CLOSED = b"\x88\x00"
 FIELDS = {"name": str, "snapshot": str, "squash": bool, "delete": bool, "message": str, "discard": bool, "aside": bool}
 POLICY = (
     "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; "
@@ -44,6 +50,8 @@ class Handler(BaseHTTPRequestHandler):
                     self.answer(200, {"root": str(self.layout.root), "base": self.layout.base, "code": self.started})
                 case "/worktrees":
                     self.answer(200, state.snapshot(self.layout))
+                case "/changes":
+                    self.listen()
                 case "/diff":
                     text = state.diff(self.layout, query.get("worktree"), query.get("repo", ""), query.get("file", ""))
                     self.respond(404 if text is None else 200, "text/plain", text or "")
@@ -55,6 +63,27 @@ class Handler(BaseHTTPRequestHandler):
                     self.respond(404, "text/plain", "")
         except (GitError, OSError) as error:
             self.respond(500, "text/plain", str(error))
+
+    def listen(self) -> None:
+        key = self.headers.get("Sec-WebSocket-Key")
+        if self.headers.get("Upgrade", "").lower() != "websocket" or not key:
+            return self.respond(426, "text/plain", "This address only takes WebSockets.")
+        self.protocol_version, self.close_connection = "HTTP/1.1", True
+        with self.server.listening:
+            self.send_response(101)
+            self.send_header("Upgrade", "websocket")
+            self.send_header("Connection", "Upgrade")
+            self.send_header("Sec-WebSocket-Accept", base64.b64encode(hashlib.sha1((key + WEBSOCKET).encode()).digest()).decode())
+            self.end_headers()
+            self.server.listeners.add(self.connection)
+        try:
+            self.rfile.read(1)
+            self.wfile.write(CLOSED)
+        except OSError:
+            pass
+        finally:
+            with self.server.listening:
+                self.server.listeners.discard(self.connection)
 
     def do_POST(self) -> None:
         if not self.local() or self.headers.get_content_type() != "application/json":
@@ -120,8 +149,29 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
 
-def bind(layout: Layout, port: int) -> ThreadingHTTPServer:
-    return ThreadingHTTPServer((HOST, port), partial(Handler, layout, code()))
+class Server(ThreadingHTTPServer):
+    def __init__(self, layout: Layout, port: int) -> None:
+        super().__init__((HOST, port), partial(Handler, layout, code()))
+        self.layout, self.listeners, self.listening = layout, set(), threading.Lock()
+        self.watch = watch.Watch([layout.main.path, layout.worktrees], self.changed)
+
+    def changed(self, paths: set[str]) -> None:
+        if not self.listeners or not watch.matters(self.layout, paths):
+            return
+        with self.listening:
+            for listener in self.listeners:
+                try:
+                    listener.send(CHANGED, socket.MSG_DONTWAIT)
+                except OSError:
+                    pass
+
+    def server_close(self) -> None:
+        self.watch.stop()
+        super().server_close()
+
+
+def bind(layout: Layout, port: int) -> Server:
+    return Server(layout, port)
 
 
 def serve(layout: Layout, port: int) -> None:

@@ -165,7 +165,7 @@ const leaf = path => path.split("/").pop()
 const count = (number, thing) => `${number} ${thing}${number === 1 ? "" : "s"}`
 const LANE = 12, DOT = 12, TURN = 22
 const histories = new Map(), picked = new Set()
-let latest = "", state = null, shown = "", file = null, submit = null
+let latest = "", state = null, shown = "", file = null, submit = null, stale = true, busy = false
 let selected = decodeURIComponent(location.hash.slice(1)) || null
 
 function make(tag, attributes = {}, ...children) {
@@ -456,11 +456,27 @@ async function refresh() {
   if (state.base) await Promise.all([showDiff(), ...[...histories.keys()].map(loadHistory)])
 }
 
-async function watch() {
-  if (!document.hidden) {
-    try { await refresh() } catch (error) { $("notice").textContent = `Not updating: ${error.message}` }
+async function catchUp() {
+  if (busy) return
+  busy = true
+  while (stale && !document.hidden) {
+    stale = false
+    try { await refresh() } catch (error) {
+      stale = true
+      $("notice").textContent = `Not updating: ${error.message}`
+    }
+    await new Promise(done => setTimeout(done, 1000))
   }
-  setTimeout(watch, 2000)
+  busy = false
+}
+
+function listen() {
+  const socket = new WebSocket(`ws://${location.host}/changes`)
+  socket.onopen = socket.onmessage = () => { stale = true; catchUp() }
+  socket.onclose = () => {
+    $("notice").textContent = "Not updating: the page’s server has stopped."
+    setTimeout(listen, 2000)
+  }
 }
 
 function ask(heading, detail, action, run) {
@@ -628,6 +644,7 @@ separate($("rows"), $("graph"), "height", "clientY", 80, () => innerHeight - 140
 separate($("columns"), $("files"), "width", "clientX", 160, () => innerWidth - 240)
 
 onhashchange = () => { if (state?.base) select(decodeURIComponent(location.hash.slice(1)) || null) }
-watch()
+document.onvisibilitychange = catchUp
+listen()
 </script>
 </html>

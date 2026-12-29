@@ -92,6 +92,7 @@ The page's server takes the same operations as JSON, from this Mac only. `worki`
 
 ```text
 GET  /worktrees                      every repo's version, per worktree, and the attached preview
+GET  /changes                        a WebSocket: an empty message whenever /worktrees may have changed
 GET  /history?repo=<path>            one repo's history with every worktree and branch marked
 GET  /diff?worktree=<name>&repo=<path>&file=<path>
 POST /worktrees  {"name", "snapshot"?}
