@@ -45,3 +45,7 @@ Ignored files that each worktree needs, such as built frameworks, are listed one
 ```bash
 ./test
 ```
+
+## License
+
+[MIT](LICENSE)

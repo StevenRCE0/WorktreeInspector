@@ -3,6 +3,8 @@ name = "worktree-inspector"
 version = "0.1.0"
 description = "Worktrees across several git repos at once, with a page to inspect, preview and merge them"
 requires-python = ">=3.12"
+license = "MIT"
+license-files = ["LICENSE"]
 dependencies = []
 
 [project.scripts]
