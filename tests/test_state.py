@@ -170,6 +170,10 @@ class Server(Case):
         self.assertIn("+x", self.ask(f"/diff?{query}")[1])
         self.assertIn("<title>", self.ask("/")[1])
 
+    def test_the_page_only_calls_its_own_project(self) -> None:
+        calls = re.findall(r"\b(?:fetch|send)\((.*)", self.ask("/")[1])
+        self.assertEqual({path for call in calls for path in re.findall(r"[\"'`](/[^\"'`]*)", call)}, {"/projects"})
+
     def test_creates_and_merges(self) -> None:
         self.assertEqual(self.ask("/worktrees", {"name": "alpha"})[0], 201)
         tree = self.root / "Worktrees/alpha"

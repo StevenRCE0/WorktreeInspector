@@ -698,7 +698,7 @@ function end(updating) {
   ] : [make("p", {}, outcome)],
   updating ? { label: "Update", busy: "Updating…" } : { label: "Detach", busy: "Detaching…" }, async () => {
     const body = !edited.length ? {} : keep.checked ? { message: message.value } : { discard: true }
-    try { await send(updating ? "/update" : "/detach", body) } finally { await refresh() }
+    try { await send(updating ? "update" : "detach", body) } finally { await refresh() }
   })
 }
 
