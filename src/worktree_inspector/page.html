@@ -22,13 +22,13 @@
 }
 * { box-sizing: border-box; border-radius: 0; }
 [hidden] { display: none !important; }
-body { -webkit-user-select: none; user-select: none; }
+body { cursor: default; -webkit-user-select: none; user-select: none; }
 .message, .title, .path, #diff .code, input { -webkit-user-select: text; user-select: text; }
 body { margin: 0; height: 100vh; display: flex; flex-direction: column; background: var(--page); color: var(--ink); font: 13px/1.45 -apple-system, system-ui, sans-serif; }
 button, input { font: inherit; color: inherit; }
-button { appearance: none; background: var(--page); border: 1px solid var(--ink); padding: 6px 14px; cursor: pointer; }
+button { appearance: none; background: var(--page); border: 1px solid var(--ink); padding: 6px 14px; }
 button:hover { background: var(--raised); }
-button:disabled { cursor: default; color: var(--quiet); border-color: var(--line); background: none; }
+button:disabled { color: var(--quiet); border-color: var(--line); background: none; }
 button.strong { background: var(--ink); color: var(--page); }
 :focus-visible { outline: 2px solid light-dark(#0b62d6, #69a7ff); outline-offset: 2px; }
 .quiet { color: var(--quiet); }
@@ -59,7 +59,7 @@ header button:focus-visible { outline-offset: -2px; }
 .branch { display: flex; gap: 80px; align-items: flex-start; }
 .children { display: flex; flex-direction: column; gap: 22px; }
 .stack { position: relative; width: 380px; flex: none; }
-.card { position: relative; cursor: pointer; border: 1px solid var(--line); background: var(--page); padding: 8px 12px; }
+.card { position: relative; border: 1px solid var(--line); background: var(--page); padding: 8px 12px; }
 .under { position: absolute; inset: 0; translate: 9px 9px; border: 1px solid var(--line); background: var(--shade); }
 .layered .card { border-color: var(--ink); }
 .layered.preview .card { border: 2px dashed var(--ink); padding: 7px 11px; }
@@ -71,7 +71,7 @@ header button:focus-visible { outline-offset: -2px; }
 .switch:hover { border-color: var(--line); }
 .switch[aria-pressed=true] { background: var(--ink); color: var(--page); }
 .switch svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.4; }
-.history { cursor: default; margin: 6px -12px -8px; max-height: 330px; overflow: auto; border-top: 1px solid var(--line); }
+.history { margin: 6px -12px -8px; max-height: 330px; overflow: auto; border-top: 1px solid var(--line); }
 .commit { display: flex; gap: 8px; padding: 0 12px 0 8px; }
 .lanes { position: relative; flex: none; }
 .lanes svg { position: absolute; inset: 0; width: 100%; height: 100%; stroke: var(--quiet); }
@@ -86,7 +86,6 @@ header button:focus-visible { outline-offset: -2px; }
 .mark.recorded { border-color: var(--loose); color: var(--loose); }
 .more { width: 100%; border: 0; border-top: 1px solid var(--line); }
 .facts + .message { margin-top: 10px; }
-.message, .title { cursor: text; }
 .message { margin-top: 4px; white-space: pre-line; overflow-wrap: anywhere; }
 .facts { margin-top: 4px; font-size: 12px; color: var(--quiet); }
 .facts code { font-family: var(--mono); font-size: 11px; }
@@ -95,9 +94,8 @@ header button:focus-visible { outline-offset: -2px; }
 #filter { margin: 0 0 8px; padding: 0 20px 8px; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
 #files h2 { margin: 8px 20px 2px; font-size: 12px; font-weight: 600; }
 #files p { margin: 8px 20px; }
-.file { display: flex; gap: 8px; padding: 2px 20px; cursor: pointer; }
+.file { display: flex; gap: 8px; padding: 2px 20px; }
 .file:hover { background: var(--raised); }
-.file .path { cursor: text; }
 .file:focus-visible { outline-offset: -2px; }
 .file[aria-current=true] { background: var(--ink); color: var(--page); }
 .file[aria-current=true] .quiet { color: inherit; }
@@ -105,6 +103,7 @@ header button:focus-visible { outline-offset: -2px; }
 .file .path { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 #diff { overflow: auto; padding: 12px 0; font: 11.5px/1.55 var(--mono); }
 #diff div { padding: 0 20px; white-space: pre; min-width: max-content; }
+#diff .code { cursor: text; }
 #diff .added { color: var(--added); background: var(--added-back); }
 #diff .removed { color: var(--removed); background: var(--removed-back); }
 #diff .place { color: var(--quiet); padding-top: 8px; }
@@ -121,10 +120,27 @@ dialog .inner { margin: 0 0 0 21px; }
 dialog input[type=checkbox] { margin: 0 8px 0 0; vertical-align: -1px; }
 dialog #problem { margin: 12px 0 0; }
 .ends { display: flex; justify-content: flex-end; gap: 10px; margin-top: 16px; }
-@media (max-width: 700px) {
-  body { height: auto; }
-  #work { grid-template-columns: minmax(0, 1fr); }
-  #columns { height: 1px; pointer-events: none; }
+.panel { display: contents; }
+.bar { display: none; }
+@media (max-width: 700px), (max-height: 500px) {
+  body { height: 100dvh; overflow: hidden; }
+  header { height: 45px; }
+  .separator { display: none; }
+  #graph { flex: 1; min-height: 0; height: auto; }
+  .branch { gap: 40px; }
+  .stack { width: min(380px, calc(100vw - 72px)); }
+  .switch::before { content: ""; position: absolute; width: 44px; height: 44px; }
+  #work { display: contents; }
+  .panel { position: fixed; inset: 0; z-index: 2; display: flex; flex-direction: column; background: var(--page); visibility: hidden; }
+  [data-layer="1"] #list, [data-layer="2"] .panel { visibility: visible; }
+  .bar { flex: none; display: flex; align-items: stretch; min-height: 45px; border-bottom: 1px solid var(--line); }
+  .bar .title { flex: 1; min-width: 0; align-self: center; padding: 8px 14px; font-weight: 600; overflow-wrap: anywhere; }
+  .back { flex: none; border: 0; border-right: 1px solid var(--line); }
+  .back:focus-visible { outline-offset: -2px; }
+  #files, #diff { flex: 1; min-height: 0; }
+  #filter { display: none; }
+  .file { padding-block: 9px; }
+  dialog input[type=text] { font-size: 16px; }
 }
 </style>
 <header>
@@ -147,9 +163,15 @@ dialog #problem { margin: 12px 0 0; }
 <section id="graph" aria-label="Repositories" tabindex="0"><div id="canvas"></div></section>
 <div id="rows" class="separator" role="separator" tabindex="0" aria-orientation="horizontal" aria-label="Height of the graph" aria-controls="graph"></div>
 <main id="work">
-  <nav id="files" aria-label="Changed files"></nav>
+  <div class="panel" id="list">
+    <div class="bar"><button class="back icon" type="button" aria-label="Back to the graph"><svg viewBox="0 0 18 18" aria-hidden="true"><path d="M11.5 3.5 6 9l5.5 5.5"/></svg></button><span class="title" id="group"></span></div>
+    <nav id="files" aria-label="Changed files"></nav>
+  </div>
   <div id="columns" class="separator" role="separator" tabindex="0" aria-orientation="vertical" aria-label="Width of the file list" aria-controls="files"></div>
-  <section id="diff" aria-label="Diff" tabindex="0"></section>
+  <div class="panel" id="change">
+    <div class="bar"><button class="back icon" type="button" aria-label="Back to the files"><svg viewBox="0 0 18 18" aria-hidden="true"><path d="M11.5 3.5 6 9l5.5 5.5"/></svg></button><span class="title" id="place"></span></div>
+    <section id="diff" aria-label="Diff" tabindex="0"></section>
+  </div>
 </main>
 <dialog id="dialog" aria-labelledby="heading"><form method="dialog" id="form">
   <h1 id="heading"></h1>
@@ -185,10 +207,13 @@ function select(name) {
   file = null
   history.replaceState(null, "", name ? `#${encodeURIComponent(name)}` : location.pathname)
   draw()
+  revealTab()
   $("graph").scrollTo(0, 0)
   $("files").scrollTo(0, 0)
   showDiff()
 }
+
+const revealTab = () => $("tabs").querySelector("[aria-pressed=true]")?.scrollIntoView({ block: "nearest", inline: "nearest" })
 
 function drawTabs() {
   const tree = current()
@@ -310,7 +335,9 @@ function card(repo, group, tree, behind, preview) {
   const chosen = picked.has(repo.path)
   const choose = event => {
     if (event.target.closest(".switch, .history") || selecting()) return
-    pick(repo.path, event.metaKey || event.ctrlKey || event.shiftKey)
+    const adding = event.metaKey || event.ctrlKey || event.shiftKey
+    pick(repo.path, adding)
+    if (!adding) enter(1)
   }
   const box = make("div", { class: chosen ? "card picked" : "card", onclick: choose }, make("div", { class: "top" },
     make("button", {
@@ -381,11 +408,12 @@ function drawFiles() {
   const tree = current(), group = tree ?? state.base, sections = []
   const chosen = state.base.repos.filter(repo => picked.has(repo.path)).map(repo => leaf(repo.path)).join(", ")
   if (chosen) sections.push(make("div", { id: "filter" }, `Only ${chosen}`))
+  $("group").textContent = [chosen, chosen && !tree ? "" : group.name].filter(Boolean).join(" · ")
   const before = sections.length
   for (const repo of group.repos.filter(repo => repo.files.length && (!picked.size || picked.has(repo.path)))) {
     sections.push(make("h2", {}, `${title(repo, group)} · ${repo.files.length}`))
     for (const each of repo.files) {
-      const open = () => { file = { repo: repo.path, file: each.path }; drawFiles(); showDiff() }
+      const open = () => { file = { repo: repo.path, file: each.path }; drawFiles(); showDiff(); enter(2) }
       const row = make("div", {
         class: "file", role: "button", tabindex: "0", title: each.from ? `from ${each.from}` : null,
         "aria-current": file?.repo === repo.path && file.file === each.path,
@@ -415,6 +443,7 @@ function drawDiff(text, message) {
 }
 
 async function showDiff() {
+  $("place").textContent = file?.file ?? ""
   if (!file) {
     const any = (current() ?? state.base).repos.some(repo => repo.files.length)
     shown = ""
@@ -432,6 +461,33 @@ async function showDiff() {
   if (!same) $("diff").scrollTo(0, 0)
 }
 
+const compact = matchMedia("(max-width: 700px), (max-height: 500px)")
+
+function enter(layer) {
+  if (!compact.matches || layer <= (history.state?.layer ?? 0)) return
+  history.pushState({ layer, picked: [...picked], file }, "")
+  cover()
+}
+
+function cover() {
+  const layer = compact.matches ? history.state?.layer ?? 0 : 0
+  const from = Number(document.body.dataset.layer ?? 0)
+  document.body.dataset.layer = layer
+  for (const under of [document.querySelector("header"), $("preview"), $("graph")]) under.inert = layer > 0
+  $("list").inert = layer > 1
+  if (layer === from) return
+  const back = document.querySelectorAll(".back")[layer - 1]
+  const seen = layer > from ? null : layer ? $("files").querySelector("[aria-current=true]") : $("canvas").querySelector(".name[aria-pressed=true]")
+  ;(seen ?? back)?.focus({ preventScroll: true })
+}
+
+function restore() {
+  if (!compact.matches || !history.state?.layer) return
+  picked.clear()
+  for (const path of history.state.picked) picked.add(path)
+  file = history.state.file
+}
+
 function draw() {
   $("graph").hidden = $("rows").hidden = $("work").hidden = !state.base
   if (!state.base) return
@@ -444,11 +500,13 @@ async function refresh() {
   const response = await fetch("/worktrees"), text = await response.text()
   if (!response.ok) throw new Error(text)
   if (text !== latest) {
+    const first = !latest
     latest = text
     state = JSON.parse(text)
     for (const path of picked) if (!state.base?.repos.some(repo => repo.path === path)) picked.delete(path)
-    if (selected && !current()) { selected = file = null; history.replaceState(null, "", location.pathname) }
+    if (selected && !current()) { selected = file = null; history.replaceState(history.state, "", location.pathname) }
     draw()
+    if (first) revealTab()
   }
   $("notice").textContent = state.base ? "" : `There is no base repository in ${state.root} yet.`
   if (state.base) await Promise.all([showDiff(), ...[...histories.keys()].map(loadHistory)])
@@ -641,6 +699,20 @@ function separate(bar, pane, side, position, least, most) {
 $("graph").onclick = event => { if (picked.size && !event.target.closest(".card") && !selecting()) pick("") }
 separate($("rows"), $("graph"), "height", "clientY", 80, () => innerHeight - 140)
 separate($("columns"), $("files"), "width", "clientX", 160, () => innerWidth - 240)
+
+for (const back of document.querySelectorAll(".back")) back.onclick = () => history.back()
+onpopstate = () => {
+  if (state?.base && (history.state?.layer ?? 0) > Number(document.body.dataset.layer)) {
+    restore()
+    draw()
+    showDiff()
+  }
+  cover()
+}
+onresize = () => { if (state?.base && compact.matches) drawGraph() }
+compact.onchange = () => { cover(); if (state?.base) drawGraph() }
+restore()
+cover()
 
 onhashchange = () => { if (state?.base) select(decodeURIComponent(location.hash.slice(1)) || null) }
 document.onvisibilitychange = catchUp
