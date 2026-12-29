@@ -1,7 +1,6 @@
 import json
 import re
 import socket
-import threading
 import unittest
 import urllib.error
 import urllib.parse
@@ -149,11 +148,7 @@ class History(Entries):
 class Server(Case):
     def setUp(self) -> None:
         super().setUp()
-        running = server.bind(self.layout, 0)
-        threading.Thread(target=running.serve_forever, daemon=True).start()
-        self.addCleanup(running.server_close)
-        self.addCleanup(running.shutdown)
-        self.address = f"http://127.0.0.1:{running.server_address[1]}"
+        self.address = self.serve()
 
     def ask(self, path: str, body: object = None, **headers: str) -> tuple[int, str]:
         data = None if body is None else json.dumps(body).encode()
@@ -260,22 +255,29 @@ class Server(Case):
                 self.skipTest("this Mac has no network")
             own = probe.getsockname()[0]
         for host in [own, "0.0.0.0"]:
-            running = server.bind(self.layout, 0, host)
-            threading.Thread(target=running.serve_forever, daemon=True).start()
-            self.addCleanup(running.server_close)
-            self.addCleanup(running.shutdown)
+            port = urllib.parse.urlsplit(self.serve(host)).port
             for address in ["127.0.0.1", own]:
                 with self.subTest(host=host, address=address):
-                    self.address = f"http://{address}:{running.server_address[1]}"
-                    self.assertEqual(json.loads(self.ask("/about")[1])["host"], host)
+                    self.address = f"http://{address}:{port}"
+                    self.assertEqual(json.loads(self.ask("/projects")[1])["host"], host)
         with self.assertRaisesRegex(operations.Refused, "cannot listen on 192.0.2.1"):
-            server.bind(self.layout, 0, "192.0.2.1")
+            self.serve("192.0.2.1")
+
+    def test_only_answers_under_its_own_name(self) -> None:
+        origin, _, name = self.address.rpartition("/")
+        for path in ["/", f"/{name}"]:
+            with urllib.request.urlopen(origin + path) as response:
+                self.assertEqual(response.url, f"{self.address}/")
+        self.address = origin
+        self.assertEqual([self.ask(path)[0] for path in ["/worktrees", "/other/worktrees"]], [404, 404])
+        self.assertEqual(self.ask("/other/worktrees", {"name": "alpha"})[0], 404)
+        self.assertEqual([card["name"] for card in json.loads(self.ask("/projects")[1])["projects"]], [name])
 
     def test_refuses_other_sites(self) -> None:
         self.assertEqual(self.ask("/worktrees", Host="page.example.ts.net")[0], 200)
         self.assertEqual(self.ask("/worktrees", {"name": "alpha"}, Origin="https://evil.example")[0], 403)
         self.assertEqual(self.ask("/worktrees", {"name": "alpha"}, **{"Content-Type": "text/plain"})[0], 403)
-        self.assertEqual(self.ask("/worktrees", {"name": "alpha"}, Origin=self.address)[0], 201)
+        self.assertEqual(self.ask("/worktrees", {"name": "alpha"}, Origin=self.address.rpartition("/")[0])[0], 201)
         proxied = {"Host": "page.example.ts.net", "Origin": "https://page.example.ts.net"}
         self.assertEqual(self.ask("/worktrees", {"name": "beta"}, **proxied)[0], 201)
         self.assertEqual(state.snapshot(self.layout)["worktrees"][0]["name"], "alpha")

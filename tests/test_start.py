@@ -2,6 +2,7 @@ import os
 import subprocess
 import tempfile
 import unittest
+from dataclasses import replace
 from pathlib import Path
 from unittest import mock
 
@@ -36,34 +37,39 @@ class Workspace(Case):
     def test_anywhere_else_is_refused(self) -> None:
         self.addCleanup(os.chdir, Path.cwd())
         os.chdir("/")
-        for command in [[], ["serve"], ["create", "alpha"], ["stop", "/tmp"]]:
+        for command in [[], ["run"], ["create", "alpha"], ["stop", "/tmp"]]:
             with self.subTest(command=command), self.assertRaisesRegex(SystemExit, "there is no Main repository"):
                 self.run_cli(*command)
 
 
 class Page(Case):
+    def setUp(self) -> None:
+        super().setUp()
+        self.alone()
+
     def test_starts_once_opens_restarts_for_new_code_and_stops(self) -> None:
         opened = []
-        with (
-            mock.patch.object(process, "LOG", self.root.parent / "logs/page.log"),
-            mock.patch.object(process.webbrowser, "open", opened.append),
-        ):
+        with mock.patch.object(process.webbrowser, "open", opened.append):
             address = process.open_page(self.layout)
-            port = int(address.rsplit(":", 1)[1])
-            self.addCleanup(process.ask, port, "/stop", {})
-            self.assertEqual(process.ask(port, "/about")["root"], str(self.root))
+            self.addCleanup(self.end)
             self.assertEqual(process.open_page(self.layout), address)
             self.assertEqual(opened, [address, address])
             process.open_page(self.layout, "0.0.0.0")
             process.open_page(self.layout)
-            self.assertEqual(process.ask(port, "/about")["host"], "0.0.0.0")
-            self.assertIsNone(process.running(Layout(self.root / "elsewhere"))[0])
-            with mock.patch.object(process, "code", lambda: 1), mock.patch.object(process, "start") as start:
+            self.assertEqual(process.running(self.layout)[1]["host"], "0.0.0.0")
+            self.assertTrue(process.open_page(replace(self.layout, called="other name")).endswith("/other%20name/"))
+            self.assertTrue(process.open_page(self.layout).endswith("/other%20name/"))
+            self.assertIsNone(process.running(Layout(self.root / "elsewhere")))
+            with mock.patch.object(process, "code", lambda: 1), mock.patch.object(process, "start", return_value=(1, {})) as start:
                 process.open_page(self.layout)
                 start.assert_called_once()
-            self.assertIsNone(process.running(self.layout)[0])
+            self.assertIsNone(process.running(self.layout))
             with self.assertRaisesRegex(Refused, "not running"):
                 process.stop(self.layout)
+
+    def end(self) -> None:
+        if process.running(self.layout):
+            process.stop(self.layout)
 
 
 class Install(unittest.TestCase):

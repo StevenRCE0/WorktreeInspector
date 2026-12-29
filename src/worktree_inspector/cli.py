@@ -1,11 +1,13 @@
 import argparse
 import subprocess
 import sys
+from dataclasses import replace
 from pathlib import Path
 
 from . import operations, preview, process, server, xcode
 from .git import GitError
 from .operations import Layout, Refused
+from .web import HOST
 
 
 def workspace(folder: Path, base: str) -> Layout:
@@ -19,21 +21,25 @@ def workspace(folder: Path, base: str) -> Layout:
 def arguments() -> argparse.Namespace:
     parser = argparse.ArgumentParser(prog="worki", description="Without a command, opens the page, starting it if needed.")
     parser.add_argument("--base", default="Main", help="the repository the worktrees start from")
-    parser.set_defaults(folder=".", host=None)
+    parser.set_defaults(folder=".", host=None, called=None)
     inside = argparse.ArgumentParser(add_help=False)
     inside.add_argument("--in", dest="folder", default=".", metavar="FOLDER", help="the workspace, the current folder by default")
     commands = parser.add_subparsers(dest="command")
+    reach = "also listen on this address, or 0.0.0.0 for all; anyone who can reach it can use the page"
     for command, purpose in [
         ("open", "open the page, starting it in the background if needed"),
         ("stop", "stop the page"),
-        ("serve", "run the page in this terminal"),
+        ("run", "run the page in this terminal, through worki serve if that is running, or else on a port of its own"),
     ]:
         page = commands.add_parser(command, help=purpose)
         page.add_argument("folder", nargs="?", default=".", help="the workspace, the current folder by default")
         if command != "stop":
-            page.add_argument("--host", metavar="ADDRESS", help="also listen on this address, or 0.0.0.0 for all; anyone who can reach it can use the page")
-        if command == "serve":
-            page.add_argument("--port", type=int, default=5190)
+            page.add_argument("--name", dest="called", help="the project's name in the address, its folder's name by default")
+            page.add_argument("--host", metavar="ADDRESS", help=reach)
+
+    serve = commands.add_parser("serve", help="run the coordinator in this terminal: one port for every project")
+    serve.add_argument("--port", type=int, default=process.PORTS[0])
+    serve.add_argument("--host", metavar="ADDRESS", default=HOST, help=reach)
 
     create = commands.add_parser("create", parents=[inside], help="make Worktrees/<name> from the commits the base records")
     create.add_argument("name")
@@ -69,7 +75,11 @@ def arguments() -> argparse.Namespace:
 def main() -> None:
     options = arguments()
     try:
-        layout = workspace(Path(options.folder).resolve(), options.base)
+        if options.command == "serve":
+            return process.serve(options.port, options.host)
+        layout = replace(workspace(Path(options.folder).resolve(), options.base), called=options.called)
+        if options.called is not None and ("/" in options.called or options.called in {"", ".", ".."}):
+            raise Refused(f"{options.called!r} is not a usable project name")
         match options.command:
             case None | "open":
                 print(process.open_page(layout, options.host))
@@ -92,8 +102,11 @@ def main() -> None:
                     print(f"kept {line}")
             case "build":
                 sys.exit(xcode.build(layout, options.name, options.arguments))
-            case "serve":
-                server.serve(layout, options.port, options.host or process.HOST)
+            case "run":
+                process.allowed(options.host)
+                if process.running(layout):
+                    raise Refused("the page is already running")
+                server.run(layout, options.host)
     except (Refused, GitError, subprocess.CalledProcessError) as error:
         sys.exit(f"worki: {error}")
     except KeyboardInterrupt:

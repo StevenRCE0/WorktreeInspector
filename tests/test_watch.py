@@ -4,6 +4,7 @@ import socket
 import threading
 import time
 import unittest
+from urllib.parse import urlsplit
 
 from case import Case
 from dummy import commit
@@ -16,20 +17,17 @@ QUIET = 1.5
 class Signals(Case):
     def setUp(self) -> None:
         super().setUp()
-        self.running = server.bind(self.layout, 0)
-        threading.Thread(target=self.running.serve_forever, daemon=True).start()
-        self.addCleanup(self.running.server_close)
-        self.addCleanup(self.running.shutdown)
+        self.address = urlsplit(self.serve())
 
     def connect(self, **headers: str) -> socket.socket:
-        port = self.running.server_address[1]
+        port = self.address.port
         page = socket.create_connection(("127.0.0.1", port), timeout=10)
         self.addCleanup(page.close)
         sent = {
             "Host": f"127.0.0.1:{port}", "Upgrade": "websocket", "Connection": "Upgrade",
             "Sec-WebSocket-Version": "13", "Sec-WebSocket-Key": "dGhlIHNhbXBsZSBub25jZQ==", **headers,
         }
-        page.sendall(("GET /changes HTTP/1.1\r\n" + "".join(f"{key}: {value}\r\n" for key, value in sent.items()) + "\r\n").encode())
+        page.sendall((f"GET {self.address.path}/changes HTTP/1.1\r\n" + "".join(f"{key}: {value}\r\n" for key, value in sent.items()) + "\r\n").encode())
         self.reply = b""
         while not self.reply.endswith(b"\r\n\r\n"):
             self.reply += page.recv(1)
@@ -107,21 +105,21 @@ class Signals(Case):
 
     def test_a_closed_page_is_forgotten(self) -> None:
         page = self.connect()
-        self.assertEqual(len(self.running.listeners), 1)
+        self.assertEqual(len(self.project.listeners), 1)
         page.sendall(b"\x88\x80\0\0\0\0")
         self.assertEqual(page.recv(2), server.CLOSED)
         for _ in range(50):
-            if not self.running.listeners:
+            if not self.project.listeners:
                 break
             time.sleep(0.1)
-        self.assertFalse(self.running.listeners)
+        self.assertFalse(self.project.listeners)
 
     def test_other_sites_and_plain_requests_are_refused(self) -> None:
         self.connect(Origin="http://example.com")
         self.assertIn(b" 403 ", self.reply)
         self.connect(Upgrade="none")
         self.assertIn(b" 426 ", self.reply)
-        self.assertFalse(self.running.listeners)
+        self.assertFalse(self.project.listeners)
 
 
 class Matters(Case):

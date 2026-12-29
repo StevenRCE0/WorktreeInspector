@@ -40,6 +40,11 @@ button.strong { background: var(--ink); color: var(--page); }
 header { position: sticky; top: 0; flex: none; display: flex; box-sizing: content-box; height: 36px; background: var(--page); border-bottom: 1px solid var(--line); }
 header button { flex: none; border: 0; }
 header button:focus-visible { outline-offset: -2px; }
+#projects { position: relative; flex: none; display: flex; border-right: 1px solid var(--line); }
+#projects select { appearance: none; max-width: 40vw; padding: 0 34px 0 20px; border: 0; background: none; color: inherit; font: inherit; font-weight: 600; text-overflow: ellipsis; cursor: default; }
+#projects select:focus-visible { outline-offset: -2px; }
+#projects svg { position: absolute; right: 16px; top: calc(50% - 3px); width: 10px; height: 6px; fill: none; stroke: currentColor; stroke-width: 1.5; pointer-events: none; }
+@media (pointer: coarse) { #projects select { font-size: 16px; } }
 #tabs { flex: 1; min-width: 0; display: flex; overflow-x: auto; scrollbar-width: none; }
 #tabs button { padding: 0 20px; border-right: 1px solid var(--line); color: var(--quiet); white-space: nowrap; }
 #tabs button[aria-pressed=true] { background: var(--ink); color: var(--page); }
@@ -149,6 +154,10 @@ dialog #problem { margin: 12px 0 0; }
 .lined :is(header, .panel) { border-top: 1px solid var(--line); }
 </style>
 <header>
+  <label id="projects" hidden>
+    <select aria-label="Project"></select>
+    <svg viewBox="0 0 10 6" aria-hidden="true"><path d="M1 1l4 4 4-4"/></svg>
+  </label>
   <nav id="tabs" aria-label="Worktrees"></nav>
   <button id="attach" class="icon" type="button" hidden>
     <svg viewBox="0 0 18 18" aria-hidden="true"><path d="M1.5 9S4.3 4 9 4s7.5 5 7.5 5-2.8 5-7.5 5-7.5-5-7.5-5z"/><circle cx="9" cy="9" r="2.3"/></svg>
@@ -307,7 +316,7 @@ function drawHistory(path, group) {
 
 async function loadHistory(path) {
   const asked = histories.get(path)
-  const response = await fetch(`/history?${new URLSearchParams({ repo: path, limit: asked.limit })}`), text = await response.text()
+  const response = await fetch(`history?${new URLSearchParams({ repo: path, limit: asked.limit })}`), text = await response.text()
   if (histories.get(path) !== asked || !response.ok || text === asked.text) return
   Object.assign(asked, { text, found: JSON.parse(text) })
   drawGraph()
@@ -460,7 +469,7 @@ async function showDiff() {
   }
   const asked = file
   const query = new URLSearchParams({ ...(current() ? { worktree: selected } : {}), ...asked })
-  const response = await fetch(`/diff?${query}`), text = await response.text()
+  const response = await fetch(`diff?${query}`), text = await response.text()
   if (asked !== file) return
   const next = `${query}\n${response.status}\n${text}`
   if (next === shown) return
@@ -506,7 +515,7 @@ function draw() {
 }
 
 async function refresh() {
-  const response = await fetch("/worktrees"), text = await response.text()
+  const response = await fetch("worktrees"), text = await response.text()
   if (!response.ok) throw new Error(text)
   if (text !== latest) {
     const first = !state
@@ -535,6 +544,15 @@ async function catchUp() {
   busy = false
 }
 
+async function listProjects() {
+  const response = await fetch("/projects").catch(() => null)
+  if (!response?.ok) return
+  const { projects } = await response.json(), own = decodeURIComponent(location.pathname.split("/")[1]), list = $("projects").querySelector("select")
+  list.replaceChildren(...projects.map(({ name, root }) => make("option", { value: name, title: root }, name)))
+  list.value = own
+  $("projects").hidden = projects.length < 2
+}
+
 function hold(ongoing) {
   state.ongoing = ongoing
   latest = ""
@@ -544,7 +562,7 @@ function hold(ongoing) {
 }
 
 function listen() {
-  const socket = new WebSocket(`${location.origin.replace("http", "ws")}/changes`)
+  const socket = new WebSocket(new URL("changes", location.href).href.replace("http", "ws").split("#")[0])
   socket.onopen = () => { stale = true; catchUp() }
   socket.onmessage = event => {
     const ongoing = event.data && JSON.parse(event.data).ongoing
@@ -621,7 +639,7 @@ $("fork").onclick = () => {
     const wanted = name.value.trim()
     if (!wanted) { name.focus(); throw new Error("Enter a name first.") }
     update()
-    await send("/worktrees", { name: wanted, ...(bring.checked && loose ? { snapshot: message.value } : {}) })
+    await send("worktrees", { name: wanted, ...(bring.checked && loose ? { snapshot: message.value } : {}) })
     await refresh()
     select(wanted)
   })
@@ -645,7 +663,7 @@ $("merge").onclick = () => {
     carried.length ? make("p", {}, `The files brought along from ${base} are committed there first, as “${carried[0].snapshot.split("\n", 1)[0]}”, in ${carried.map(repo => title(repo, tree)).join(", ")}. Anything edited since stays uncommitted.`) : null,
     squashing, dropping,
   ].filter(Boolean), { label: "Merge", busy: "Merging…" }, async () => {
-    try { await send("/merge", { name: tree.name, squash: squash.checked, delete: drop.checked }) } finally { await refresh() }
+    try { await send("merge", { name: tree.name, squash: squash.checked, delete: drop.checked }) } finally { await refresh() }
   })
 }
 
@@ -658,7 +676,7 @@ $("attach").onclick = () => {
     make("p", {}, `These changes are put on top of ${base}, on a temporary branch, so you can build and test there. Detaching puts ${base} back exactly as it is now, uncommitted files included.`),
     loose ? setting : null,
   ].filter(Boolean), { label: "Attach", busy: "Attaching…" }, async () => {
-    try { await send("/attach", { name: tree.name, aside: aside.checked }) } finally { await refresh() }
+    try { await send("attach", { name: tree.name, aside: aside.checked }) } finally { await refresh() }
   })
 }
 
@@ -692,7 +710,7 @@ $("delete").onclick = () => {
   ask(`Delete ${tree.name}`, [
     make("p", {}, `It has no uncommitted files and no commits that ${base} lacks. Its folder is deleted, including anything built in it.`),
   ], { label: "Delete", busy: "Deleting…" }, async () => {
-    try { await send("/delete", { name: tree.name }) } finally { await refresh() }
+    try { await send("delete", { name: tree.name }) } finally { await refresh() }
   })
 }
 
@@ -737,7 +755,9 @@ restore()
 cover()
 
 onhashchange = () => { if (state?.base) select(decodeURIComponent(location.hash.slice(1)) || null) }
-document.onvisibilitychange = catchUp
+document.onvisibilitychange = () => { catchUp(); if (!document.hidden) listProjects() }
+$("projects").onchange = event => { location.href = `/${encodeURIComponent(event.target.value)}/` }
+onpageshow = listProjects
 listen()
 </script>
 </html>

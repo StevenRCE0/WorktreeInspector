@@ -92,27 +92,27 @@ A refusal changes nothing, with two exceptions: repos merged before a `merge` st
 
 ## HTTP
 
-The page's server takes the same operations as JSON, and listens on this Mac only unless the user starts it with `--host <address>`. Never add `--host` yourself. `worki` prints its address.
+The page's server takes the same operations as JSON, and listens on this Mac only unless the user starts it with `--host <address>`. Never add `--host` yourself, and never start or stop `worki serve`, which carries every project's page. `worki` prints the project's address, such as `http://127.0.0.1:5190/Example/`, and every path below starts there: `http://127.0.0.1:5190/Example/worktrees`. `GET /projects`, at the root, lists the projects open on that port.
 
 ```text
-GET  /worktrees                      every repo's version, per worktree, the attached preview and the ongoing action
-GET  /changes                        a WebSocket, described below
-GET  /history?repo=<path>            one repo's history with every worktree and branch marked
-GET  /diff?worktree=<name>&repo=<path>&file=<path>
-POST /worktrees  {"name", "snapshot"?}
-POST /merge      {"name", "squash"?, "delete"?}
-POST /delete     {"name"}
-POST /attach     {"name", "aside"?}
-POST /update     {"message"? or "discard"?}
-POST /detach     {"message"? or "discard"?}
+GET  worktrees                      every repo's version, per worktree, the attached preview and the ongoing action
+GET  changes                        a WebSocket, described below
+GET  history?repo=<path>            one repo's history with every worktree and branch marked
+GET  diff?worktree=<name>&repo=<path>&file=<path>
+POST worktrees  {"name", "snapshot"?}
+POST merge      {"name", "squash"?, "delete"?}
+POST delete     {"name"}
+POST attach     {"name", "aside"?}
+POST update     {"message"? or "discard"?}
+POST detach     {"message"? or "discard"?}
 ```
 
 While an operation runs, every `POST` is dropped at once with status 409 and `{"error", "ongoing": {"action", "name"}}`. Nothing is queued: send it again after the operation has ended. The actions are `create`, `merge`, `delete`, `attach`, `update` and `detach`.
 
-`/changes` sends:
+`changes` sends:
 
 - `{"ongoing": {"action", "name"}}` when an operation starts. Nothing else follows until it ends, so don't read in between.
-- `{"ongoing": null}` when it ends. Read `/worktrees` again.
-- An empty message whenever else `/worktrees` may have changed.
+- `{"ongoing": null}` when it ends. Read `worktrees` again.
+- An empty message whenever else `worktrees` may have changed.
 
-`GET /worktrees` is the quickest overview: a worktree with `"finished": true` has nothing that `Main` lacks.
+`GET worktrees` is the quickest overview: a worktree with `"finished": true` has nothing that `Main` lacks.

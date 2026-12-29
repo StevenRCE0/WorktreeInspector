@@ -6,25 +6,22 @@ import subprocess
 import threading
 from dataclasses import replace
 from functools import partial
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import ThreadingHTTPServer
 from importlib.resources import files
-from socketserver import ThreadingTCPServer
-from urllib.parse import parse_qs, urlsplit
+from multiprocessing.reduction import recv_handle
+from urllib.parse import parse_qs, unquote, urlsplit
 
-from . import operations, preview, state, watch
+from . import coordinator, operations, preview, state, watch
 from .git import GitError
 from .operations import Busy, Layout, Refused
-from .process import HOST, code
+from .process import PORTS, ask, code
+from .web import HOST, Answering, Listening, address
 
 LARGEST_BODY = 10_000
 WEBSOCKET = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 CLOSED = b"\x88\x00"
 FIELDS = {"name": str, "snapshot": str, "squash": bool, "delete": bool, "message": str, "discard": bool, "aside": bool}
 ICONS = {"/favicon.ico": "image/x-icon", "/favicon.svg": "image/svg+xml", "/apple-touch-icon.png": "image/png"}
-POLICY = (
-    "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; img-src 'self'; "
-    "base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
-)
 
 
 def frame(text: str) -> bytes:
@@ -33,28 +30,30 @@ def frame(text: str) -> bytes:
     return b"\x81" + length + data
 
 
-class Handler(BaseHTTPRequestHandler):
-    def __init__(self, layout: Layout, started: int, *args) -> None:
-        self.layout, self.started = layout, started
+class Handler(Answering):
+    def __init__(self, project: "Project", *args) -> None:
+        self.project, self.layout = project, project.layout
         super().__init__(*args)
 
-    def own(self) -> bool:
-        origin = self.headers.get("Origin")
-        return origin is None or urlsplit(origin).netloc == self.headers.get("Host")
+    def inside(self) -> str | None:
+        name, inside, rest = urlsplit(self.path).path.removeprefix("/").partition("/")
+        return f"/{rest}" if inside and unquote(name) == self.layout.name else None
 
     def do_GET(self) -> None:
         if not self.own():
             return self.respond(403, "text/plain", "Requests from other sites are refused.")
-        url = urlsplit(self.path)
+        url, home = urlsplit(self.path), urlsplit(address(0, self.layout.name)).path
+        if url.path in {"/", home[:-1]}:
+            return self.respond(302, "text/plain", "", Location=home)
+        if url.path == "/projects":
+            return self.answer(200, {"host": self.server.host, "projects": [self.project.card]})
         query = {key: values[0] for key, values in parse_qs(url.query, keep_blank_values=True).items()}
         try:
-            match url.path:
+            match self.inside():
                 case "/":
                     self.respond(200, "text/html", files(__package__).joinpath("page.html").read_text())
                 case icon if icon in ICONS:
                     self.respond(200, ICONS[icon], files(__package__).joinpath(icon[1:]).read_bytes())
-                case "/about":
-                    self.answer(200, {"root": str(self.layout.root), "base": self.layout.base, "code": self.started, "host": self.server.host})
                 case "/worktrees":
                     self.answer(200, state.snapshot(self.layout))
                 case "/changes":
@@ -76,34 +75,35 @@ class Handler(BaseHTTPRequestHandler):
         if self.headers.get("Upgrade", "").lower() != "websocket" or not key:
             return self.respond(426, "text/plain", "This address only takes WebSockets.")
         self.protocol_version, self.close_connection = "HTTP/1.1", True
-        with self.server.listening:
+        with self.project.listening:
             self.send_response(101)
             self.send_header("Upgrade", "websocket")
             self.send_header("Connection", "Upgrade")
             self.send_header("Sec-WebSocket-Accept", base64.b64encode(hashlib.sha1((key + WEBSOCKET).encode()).digest()).decode())
             self.end_headers()
-            self.server.listeners.add(self.connection)
+            self.project.listeners.add(self.connection)
         try:
             self.rfile.read(1)
             self.wfile.write(CLOSED)
         except OSError:
             pass
         finally:
-            with self.server.listening:
-                self.server.listeners.discard(self.connection)
+            with self.project.listening:
+                self.project.listeners.discard(self.connection)
 
     def do_POST(self) -> None:
         if not self.own() or self.headers.get_content_type() != "application/json":
             return self.answer(403, {"error": "Only JSON requests from the page itself are accepted."})
+        path = self.inside()
         try:
             body = json.loads(self.rfile.read(min(int(self.headers.get("Content-Length", 0)), LARGEST_BODY)))
             if not isinstance(body, dict) or any(type(value) is not FIELDS.get(key) for key, value in body.items()):
                 raise ValueError
-            name = "" if self.path in {"/detach", "/update", "/stop"} else body["name"]
+            name = "" if path in {"/detach", "/update", "/stop"} else body["name"]
         except (ValueError, KeyError):
             return self.answer(400, {"error": f"Send JSON with a name, and only these fields: {', '.join(FIELDS)}."})
         try:
-            match self.path:
+            match path:
                 case "/worktrees":
                     self.answer(201, {"name": name, "path": str(operations.create(self.layout, name, body.get("snapshot")))})
                 case "/merge":
@@ -134,44 +134,12 @@ class Handler(BaseHTTPRequestHandler):
         except (OSError, subprocess.CalledProcessError) as error:
             self.answer(500, {"error": str(error)})
 
-    def answer(self, status: int, body: dict) -> None:
-        self.respond(status, "application/json", json.dumps(body))
 
-    def respond(self, status: int, kind: str, body: str | bytes) -> None:
-        data = body if isinstance(body, bytes) else body.encode(errors="replace")
-        try:
-            self.send_response(status)
-            self.send_header("Content-Type", kind if isinstance(body, bytes) else f"{kind}; charset=utf-8")
-            self.send_header("Content-Length", str(len(data)))
-            self.send_header("Content-Security-Policy", POLICY)
-            self.send_header("Cache-Control", "no-store")
-            self.end_headers()
-            self.wfile.write(data)
-        except ConnectionError:
-            pass
-
-    def log_message(self, *args) -> None:
-        pass
-
-
-class Door(ThreadingTCPServer):
-    allow_reuse_address = True
-    daemon_threads = True
-
-
-class Server(ThreadingHTTPServer):
-    def __init__(self, layout: Layout, port: int, host: str = HOST) -> None:
-        super().__init__((HOST, port), partial(Handler, replace(layout, patient=False), code()))
-        self.host, self.door = host, None
-        if host != HOST:
-            try:
-                self.door = Door((host, self.server_address[1]), None)
-            except OSError as error:
-                super().server_close()
-                raise Refused(f"cannot listen on {host}: {error.strerror}") from error
-            self.door.finish_request = self.finish_request
-            threading.Thread(target=self.door.serve_forever, daemon=True).start()
-        self.layout, self.listeners, self.listening, self.ongoing = layout, set(), threading.Lock(), None
+class Project:
+    def __init__(self, layout: Layout) -> None:
+        self.layout = replace(layout, patient=False)
+        self.card = {"name": layout.name, "root": str(layout.root), "base": layout.base, "code": code()}
+        self.listeners, self.listening, self.ongoing = set(), threading.Lock(), None
         self.watch = watch.Watch([layout.main.path, layout.worktrees], self.changed)
 
     def changed(self, paths: set[str]) -> None:
@@ -191,19 +159,55 @@ class Server(ThreadingHTTPServer):
                 except OSError:
                     pass
 
-    def server_close(self) -> None:
-        self.watch.stop()
-        if self.door:
-            self.door.shutdown()
-            self.door.server_close()
-        super().server_close()
+
+class Alone(Listening):
+    lost = False
+
+    def __init__(self, project: Project, port: int, host: str = HOST) -> None:
+        super().__init__(partial(Handler, project), port, host)
 
 
-def bind(layout: Layout, port: int, host: str = HOST) -> Server:
-    return Server(layout, port, host)
+class Attached(ThreadingHTTPServer):
+    lost = False
+
+    def __init__(self, project: Project, link: socket.socket) -> None:
+        super().__init__((HOST, 0), partial(Handler, project), bind_and_activate=False)
+        self.socket.close()
+        self.socket = link
+
+    def get_request(self) -> tuple[socket.socket, tuple]:
+        try:
+            request = socket.socket(fileno=recv_handle(self.socket))
+        except (EOFError, OSError, RuntimeError) as error:
+            self.lost = True
+            threading.Thread(target=self.shutdown).start()
+            raise OSError("the coordinator has gone") from error
+        return request, request.getpeername()
 
 
-def serve(layout: Layout, port: int, host: str = HOST) -> None:
-    with bind(layout, port, host) as server:
-        print(f"http://{HOST}:{server.server_address[1]}", flush=True)
-        server.serve_forever()
+def opened(project: Project, host: str | None) -> tuple[Alone | Attached, int]:
+    joined = coordinator.join(project.card)
+    if joined:
+        link, port = joined
+        return Attached(project, link), port
+    for port in PORTS:
+        if ask(port, "/projects") is None:
+            try:
+                return Alone(project, port, host or HOST), port
+            except OSError:
+                pass
+    raise Refused(f"ports {PORTS[0]} to {PORTS[-1]} are all in use")
+
+
+def run(layout: Layout, host: str | None = None) -> None:
+    project = Project(layout)
+    try:
+        while True:
+            server, port = opened(project, host)
+            with server:
+                print(address(port, layout.name), flush=True)
+                server.serve_forever()
+            if not server.lost:
+                return
+    finally:
+        project.watch.stop()

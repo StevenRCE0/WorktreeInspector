@@ -95,6 +95,11 @@ class Layout:
     root: Path
     base: str = "Main"
     patient: bool = True
+    called: str | None = None
+
+    @property
+    def name(self) -> str:
+        return self.called or self.root.name
 
     @property
     def main(self) -> Repo:
