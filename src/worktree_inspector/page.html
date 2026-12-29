@@ -53,9 +53,10 @@ header button:focus-visible { outline-offset: -2px; }
 .icon svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.5; }
 #preview { flex: none; display: flex; gap: 14px; align-items: center; padding: 7px 7px 7px 20px; background: var(--shade); border-bottom: 1px solid var(--line); }
 #preview p { flex: 1; min-width: 0; margin: 0; overflow-wrap: anywhere; }
-#notice { padding: 10px 20px; color: var(--quiet); }
+#notice { flex: none; padding: 10px 20px; color: var(--quiet); }
 #notice:empty { display: none; }
-#graph { flex: none; height: clamp(80px, var(--graph, 56dvh), calc(100dvh - 140px)); overflow: auto; background: var(--ground); }
+#upper { flex: none; height: clamp(80px, var(--graph, 56dvh), calc(100dvh - 140px)); display: flex; flex-direction: column; }
+#graph { flex: 1; min-height: 0; overflow: auto; background: var(--ground); }
 .separator { position: relative; flex: none; background: var(--line); touch-action: none; }
 .separator::before { content: ""; position: absolute; inset: -4px 0; z-index: 1; }
 .separator:hover, .separator:active { background: var(--ink); }
@@ -135,7 +136,7 @@ dialog #problem { margin: 12px 0 0; }
 @media (max-width: 700px), (max-height: 500px) {
   header { height: 44px; }
   .separator { display: none; }
-  #graph { flex: 1; min-height: 0; height: auto; }
+  #upper { flex: 1; min-height: 0; height: auto; }
   .branch { gap: 40px; }
   .stack { width: min(380px, calc(100vw - 72px)); }
   .switch::before { content: ""; position: absolute; width: 44px; height: 44px; }
@@ -172,9 +173,11 @@ dialog #problem { margin: 12px 0 0; }
     <svg viewBox="0 0 18 18" aria-hidden="true"><circle cx="4.5" cy="3.5" r="2"/><circle cx="13.5" cy="3.5" r="2"/><circle cx="9" cy="14.5" r="2"/><path d="M4.5 5.5v1.7c0 1 .8 1.8 1.8 1.8h5.4c1 0 1.8-.8 1.8-1.8V5.5M9 9v3.5"/></svg>
   </button>
 </header>
+<div id="upper">
 <div id="preview" hidden><p id="showing" role="status"></p><button id="update" class="strong" type="button">Update</button><button id="detach" type="button">Detach</button></div>
 <div id="notice" role="status"></div>
 <section id="graph" aria-label="Repositories" tabindex="0"><div id="canvas"></div></section>
+</div>
 <div id="rows" class="separator" role="separator" tabindex="0" aria-orientation="horizontal" aria-label="Height of the graph" aria-controls="graph"></div>
 <main id="work">
   <div class="panel" id="list">
@@ -716,15 +719,18 @@ $("delete").onclick = () => {
 }
 
 function separate(bar, pane, side, position, least, most) {
-  const size = () => pane.getBoundingClientRect()[side]
-  const resize = wanted => {
-    const value = Math.round(Math.max(least, Math.min(wanted, most())))
-    document.documentElement.style.setProperty(`--${pane.id}`, `${value}px`)
-    localStorage.setItem(pane.id, value)
+  const name = bar.getAttribute("aria-controls"), size = () => pane.getBoundingClientRect()[side]
+  const place = value => {
+    document.documentElement.style.setProperty(`--${name}`, `${value}px`)
     bar.setAttribute("aria-valuenow", value)
   }
-  const saved = Number(localStorage.getItem(pane.id))
-  if (saved) resize(saved)
+  const resize = wanted => {
+    const value = Math.round(Math.max(least, Math.min(wanted, most())))
+    place(value)
+    localStorage.setItem(name, value)
+  }
+  const saved = Number(localStorage.getItem(name))
+  if (saved) place(saved)
   let grip = 0
   bar.onpointerdown = event => {
     event.preventDefault()
@@ -738,7 +744,7 @@ function separate(bar, pane, side, position, least, most) {
   }
 }
 $("graph").onclick = event => { if (picked.size && !event.target.closest(".card") && !selecting()) pick("") }
-separate($("rows"), $("graph"), "height", "clientY", 80, () => innerHeight - 140)
+separate($("rows"), $("upper"), "height", "clientY", 80, () => innerHeight - 140)
 separate($("columns"), $("files"), "width", "clientX", 160, () => innerWidth - 240)
 
 for (const back of document.querySelectorAll(".back")) back.onclick = () => history.back()
