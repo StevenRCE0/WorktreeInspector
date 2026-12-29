@@ -92,9 +92,7 @@ header button:focus-visible { outline-offset: -2px; }
 .facts code { font-family: var(--mono); font-size: 11px; }
 #work { flex: 1; min-height: 0; display: grid; grid-template-columns: clamp(160px, var(--files, 360px), calc(100vw - 240px)) 1px minmax(0, 1fr); }
 #files { overflow: auto; padding: 8px 0 20px; }
-#filter { display: flex; gap: 12px; align-items: baseline; margin: 0 0 8px; padding: 0 20px 8px; border-bottom: 1px solid var(--line); }
-#filter span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
-#filter button { flex: none; padding: 1px 8px; border-color: var(--line); }
+#filter { margin: 0 0 8px; padding: 0 20px 8px; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
 #files h2 { margin: 8px 20px 2px; font-size: 12px; font-weight: 600; }
 #files p { margin: 8px 20px; }
 .file { display: flex; gap: 8px; padding: 2px 20px; cursor: pointer; }
@@ -382,7 +380,7 @@ function drawGraph() {
 function drawFiles() {
   const tree = current(), group = tree ?? state.base, sections = []
   const chosen = state.base.repos.filter(repo => picked.has(repo.path)).map(repo => leaf(repo.path)).join(", ")
-  if (chosen) sections.push(make("div", { id: "filter" }, make("span", {}, `Only ${chosen}`), make("button", { type: "button", onclick: () => pick("") }, "Show all")))
+  if (chosen) sections.push(make("div", { id: "filter" }, `Only ${chosen}`))
   const before = sections.length
   for (const repo of group.repos.filter(repo => repo.files.length && (!picked.size || picked.has(repo.path)))) {
     sections.push(make("h2", {}, `${title(repo, group)} · ${repo.files.length}`))
