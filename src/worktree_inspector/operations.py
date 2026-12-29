@@ -1,13 +1,17 @@
 import fcntl
 import functools
+import inspect
 import json
 import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from pathlib import Path
+from typing import IO
 
 from .git import GitError, Repo
 
@@ -15,28 +19,68 @@ from .git import GitError, Repo
 CREATING = "being created"
 EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
 CONFLICTS = {"DD", "AU", "UD", "UA", "DU", "AA", "UU"}
+DOING = {
+    "create": "creating", "merge": "merging", "delete": "deleting",
+    "attach": "attaching", "update": "updating the preview of", "detach": "detaching",
+}
 
 
 class Refused(Exception):
     pass
 
 
-def one_at_a_time[**P, R](operation: Callable[P, R]) -> Callable[P, R]:
-    @functools.wraps(operation)
-    def run(*args: P.args, **kwargs: P.kwargs) -> R:
-        layout = args[0]
-        if not (layout.main.path / ".git").is_dir():
-            raise Refused(f"there is no {layout.base} repository in {layout.root}")
-        with (layout.main.path / ".git/worktree.lock").open("w") as lock:
+class Busy(Refused):
+    def __init__(self, layout: "Layout") -> None:
+        self.ongoing = layout.ongoing()
+        doing = f": {DOING[self.ongoing['action']]} {self.ongoing['name']}" if self.ongoing else ""
+        super().__init__(f"{layout.base} is busy{doing}")
+
+
+@contextmanager
+def alone(layout: "Layout") -> Iterator[None]:
+    if not (layout.main.path / ".git").is_dir():
+        raise Refused(f"there is no {layout.base} repository in {layout.root}")
+    with layout.lock.open("w") as lock:
+        if not acquired(lock):
+            busy = Busy(layout)
+            if not layout.patient:
+                raise busy
+            print(f"{busy}; waiting", file=sys.stderr)
             fcntl.flock(lock, fcntl.LOCK_EX)
-            return operation(*args, **kwargs)
-
-    return run
+        yield
 
 
-@one_at_a_time
-def wait(layout: "Layout") -> None:
-    pass
+def acquired(lock: IO) -> bool:
+    for attempt in range(5):
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return True
+        except BlockingIOError:
+            time.sleep(0.05)
+    return False
+
+
+def recorded[**P, R](action: str) -> Callable[[Callable[P, R]], Callable[P, R]]:
+    def decorate(operation: Callable[P, R]) -> Callable[P, R]:
+        @functools.wraps(operation)
+        def run(*args: P.args, **kwargs: P.kwargs) -> R:
+            given = inspect.signature(operation).bind(*args, **kwargs).arguments
+            layout = given["layout"]
+            with alone(layout):
+                name = given["name"] if "name" in given else (layout.preview() or {}).get("name")
+                if name is None:
+                    return operation(*args, **kwargs)
+                fresh = layout.working.with_suffix(".lock")
+                fresh.write_text(json.dumps({"action": action, "name": name}) + "\n")
+                fresh.replace(layout.working)
+                try:
+                    return operation(*args, **kwargs)
+                finally:
+                    layout.working.unlink()
+
+        return run
+
+    return decorate
 
 
 def descend(tree: Repo, source: Repo) -> Iterator[tuple[Repo, Repo]]:
@@ -50,6 +94,7 @@ def descend(tree: Repo, source: Repo) -> Iterator[tuple[Repo, Repo]]:
 class Layout:
     root: Path
     base: str = "Main"
+    patient: bool = True
 
     @property
     def main(self) -> Repo:
@@ -66,6 +111,25 @@ class Layout:
     @property
     def deleted(self) -> Path:
         return self.main.path / ".git/deleted"
+
+    @property
+    def working(self) -> Path:
+        return self.main.path / ".git/ongoing.json"
+
+    @property
+    def lock(self) -> Path:
+        return self.main.path / ".git/worktree.lock"
+
+    def ongoing(self) -> dict | None:
+        try:
+            ongoing = json.loads(self.working.read_text())
+            with self.lock.open() as lock:
+                fcntl.flock(lock, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return ongoing
+        except FileNotFoundError:
+            pass
+        return None
 
     def preview(self) -> dict | None:
         return json.loads(self.record.read_text()) if self.record.is_file() else None
@@ -87,7 +151,7 @@ class Layout:
         return tree
 
 
-@one_at_a_time
+@recorded("create")
 def create(layout: Layout, name: str, snapshot: str | None = None) -> Path:
     layout.settled()
     main, tree = layout.main, layout.tree(name)
@@ -180,8 +244,8 @@ def include(tree: Repo, main: Repo) -> None:
             subprocess.run(["/bin/cp", "-Rc", str(main.path / path), str(tree.path / path)], check=True)
 
 
-@one_at_a_time
-def merge(layout: Layout, name: str, squash: bool) -> None:
+@recorded("merge")
+def merge(layout: Layout, name: str, squash: bool, delete: bool = False) -> None:
     layout.settled()
     main, tree = layout.main, layout.existing(name)
     pairs = list(descend(tree, main))
@@ -198,6 +262,11 @@ def merge(layout: Layout, name: str, squash: bool) -> None:
         target.git("fetch", "--quiet", str(copy.path), f"+refs/heads/{name}:refs/heads/{name}")
         integrate(target, name, squash)
     integrate(main, name, squash)
+    if delete:
+        try:
+            erase(layout, name, finished=True)
+        except (Refused, GitError) as error:
+            raise Refused(f"merged, but not deleted: {error}") from error
 
 
 def squashed(name: str) -> str:
@@ -304,8 +373,12 @@ def record(target: Repo, name: str) -> None:
         target.git("commit", "--quiet", "-m", f"Record {name}", "--", *moved)
 
 
-@one_at_a_time
+@recorded("delete")
 def remove(layout: Layout, name: str, discard: bool = False, finished: bool = False) -> list[str]:
+    return erase(layout, name, discard, finished)
+
+
+def erase(layout: Layout, name: str, discard: bool = False, finished: bool = False) -> list[str]:
     layout.settled()
     main, tree = layout.main, layout.existing(name)
     pairs = list(descend(tree, main))

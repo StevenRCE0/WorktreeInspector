@@ -79,9 +79,7 @@ def main() -> None:
                 message = options.snapshot if options.snapshot != "" else f"Snapshot for {options.name}"
                 print(operations.create(layout, options.name, message))
             case "merge":
-                operations.merge(layout, options.name, options.squash)
-                if options.delete:
-                    operations.remove(layout, options.name, finished=True)
+                operations.merge(layout, options.name, options.squash, options.delete)
             case "attach":
                 for path in preview.attach(layout, options.name, options.aside):
                     print(path or layout.base)

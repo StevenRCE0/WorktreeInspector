@@ -140,7 +140,7 @@ def unless_gone[T](tree: Worktree, read: Callable[[], list[T]]) -> list[T]:
 def snapshot(layout: Layout) -> dict:
     main = layout.main
     if not (main.path / ".git").exists():
-        return {"root": str(layout.root), "base": None, "preview": None, "worktrees": []}
+        return {"root": str(layout.root), "base": None, "preview": None, "ongoing": None, "worktrees": []}
     preview = layout.preview()
     found = worktrees(layout)
     with ThreadPoolExecutor(8) as pool:
@@ -154,6 +154,7 @@ def snapshot(layout: Layout) -> dict:
         "root": str(layout.root),
         "base": {"name": layout.base, "repos": repos},
         "preview": showing(layout, preview),
+        "ongoing": layout.ongoing(),
         "worktrees": [
             {
                 "name": tree.name,

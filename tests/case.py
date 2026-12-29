@@ -1,7 +1,11 @@
 import subprocess
 import tempfile
+import threading
 import unittest
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from pathlib import Path
+from unittest import mock
 
 import dummy
 from dummy import git
@@ -40,6 +44,25 @@ class Case(unittest.TestCase):
 
     def head(self, repo: Path) -> str:
         return git(repo, "rev-parse", "HEAD")
+
+    @contextmanager
+    def paused(self, step: str, operation: Callable[[], object]) -> Iterator[None]:
+        reached, resume, real = threading.Event(), threading.Event(), getattr(operations, step)
+
+        def stop(*args):
+            reached.set()
+            resume.wait(60)
+            return real(*args)
+
+        with mock.patch.object(operations, step, stop):
+            working = threading.Thread(target=operation)
+            working.start()
+            self.assertTrue(reached.wait(60))
+            try:
+                yield
+            finally:
+                resume.set()
+                working.join()
 
     def assertRecorded(self, parent: Path, path: str) -> None:
         self.assertEqual(git(parent, "rev-parse", f"HEAD:{path}"), self.head(parent / path))

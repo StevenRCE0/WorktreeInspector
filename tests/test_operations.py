@@ -1,3 +1,6 @@
+import contextlib
+import io
+import threading
 import unittest
 
 import dummy
@@ -177,6 +180,31 @@ class Remove(Case):
             self.remove("alpha")
         self.remove("alpha", discard=True)
         self.assertFalse(tree.exists())
+
+    def test_a_command_waits_for_the_one_before_it(self) -> None:
+        self.create("alpha")
+        made = threading.Thread(target=lambda: self.create("beta"))
+        with contextlib.redirect_stderr(io.StringIO()) as said, self.paused("drop", lambda: self.remove("alpha")):
+            made.start()
+            made.join(1.5)
+            self.assertTrue(made.is_alive())
+            self.assertFalse((self.root / "Worktrees/beta").exists())
+        made.join()
+        self.assertIn("Main is busy: deleting alpha; waiting", said.getvalue())
+        self.assertTrue((self.root / "Worktrees/beta/Library/File.swift").exists())
+        self.assertIsNone(self.layout.ongoing())
+
+    def test_a_record_left_by_a_killed_command_means_nothing(self) -> None:
+        self.create("alpha")
+        self.layout.working.write_text('{"action": "merge", "name": "gone"}')
+        self.assertIsNone(self.layout.ongoing())
+        self.assertEqual(self.remove("alpha"), [])
+        self.assertFalse(self.layout.working.exists())
+
+    def test_the_record_goes_when_an_action_fails(self) -> None:
+        with self.assertRaises(Refused):
+            self.remove("missing")
+        self.assertFalse(self.layout.working.exists())
 
     def test_refuses_a_name_that_is_not_a_worktree(self) -> None:
         for name in ["missing", "../Main"]:

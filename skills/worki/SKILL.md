@@ -72,6 +72,10 @@ worki build <name> -scheme <scheme> -destination 'platform=macOS,arch=arm64' bui
 - `create`, `merge`, `remove` and `attach` refuse to run. Keep working in the worktree; the page offers the user an update.
 - If the user edited files while testing, `detach` and `update` stop and ask. `--message "<message>"` commits those edits to the worktree, `--discard` throws them away. Let the user choose.
 
+## While something is running
+
+Only one operation runs at a time. `Main/.git/ongoing.json` names it, such as `{"action": "delete", "name": "fix-login"}`. A command says `Main is busy: …; waiting` and then takes its turn, so leave it running and don't start it again. HTTP requests are dropped instead.
+
 ## When it refuses
 
 A refusal changes nothing, with two exceptions: repos merged before a `merge` stops stay merged, and an `update` that says `detached, but not attached again` has already restored `Main`.
@@ -91,8 +95,8 @@ A refusal changes nothing, with two exceptions: repos merged before a `merge` st
 The page's server takes the same operations as JSON, and listens on this Mac only unless the user starts it with `--host <address>`. Never add `--host` yourself. `worki` prints its address.
 
 ```text
-GET  /worktrees                      every repo's version, per worktree, and the attached preview
-GET  /changes                        a WebSocket: an empty message whenever /worktrees may have changed
+GET  /worktrees                      every repo's version, per worktree, the attached preview and the ongoing action
+GET  /changes                        a WebSocket, described below
 GET  /history?repo=<path>            one repo's history with every worktree and branch marked
 GET  /diff?worktree=<name>&repo=<path>&file=<path>
 POST /worktrees  {"name", "snapshot"?}
@@ -102,5 +106,13 @@ POST /attach     {"name", "aside"?}
 POST /update     {"message"? or "discard"?}
 POST /detach     {"message"? or "discard"?}
 ```
+
+While an operation runs, every `POST` is dropped at once with status 409 and `{"error", "ongoing": {"action", "name"}}`. Nothing is queued: send it again after the operation has ended. The actions are `create`, `merge`, `delete`, `attach`, `update` and `detach`.
+
+`/changes` sends:
+
+- `{"ongoing": {"action", "name"}}` when an operation starts. Nothing else follows until it ends, so don't read in between.
+- `{"ongoing": null}` when it ends. Read `/worktrees` again.
+- An empty message whenever else `/worktrees` may have changed.
 
 `GET /worktrees` is the quickest overview: a worktree with `"finished": true` has nothing that `Main` lacks.

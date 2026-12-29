@@ -189,6 +189,7 @@ document.documentElement.classList.toggle("lined", navigator.standalone || /iPho
 const $ = id => document.getElementById(id)
 const leaf = path => path.split("/").pop()
 const count = (number, thing) => `${number} ${thing}${number === 1 ? "" : "s"}`
+const DOING = { create: "Creating", merge: "Merging", delete: "Deleting", attach: "Attaching", update: "Updating the preview of", detach: "Detaching" }
 const LANE = 12, DOT = 12, TURN = 22
 const histories = new Map(), picked = new Set()
 let latest = "", state = null, shown = "", file = null, submit = null, stale = true, busy = false
@@ -223,27 +224,29 @@ const revealTab = () => $("tabs").querySelector("[aria-pressed=true]")?.scrollIn
 
 function drawTabs() {
   const tree = current()
+  const { preview, ongoing } = state
+  const passing = each => each.creating || (ongoing?.action === "delete" && ongoing.name === each.name)
   const tab = (name, label, pressed) => make("button", { type: "button", "aria-pressed": pressed, onclick: () => select(name) }, label)
   const focused = [...$("tabs").children].indexOf(document.activeElement)
   $("tabs").replaceChildren(
     tab(null, state.base.name, !tree),
-    ...state.worktrees.map(each => tab(each.name, each.name + (each.creating ? " …" : ""), each === tree)))
+    ...state.worktrees.map(each => tab(each.name, each.name + (passing(each) ? " …" : ""), each === tree)))
   $("tabs").children[focused]?.focus()
   $("fork").hidden = false
   $("merge").hidden = !tree || tree.creating || tree.finished
   $("delete").hidden = !tree?.finished
   $("attach").hidden = $("merge").hidden
-  const { preview } = state
-  $("preview").hidden = !preview
-  const stale = preview?.moved.length > 0
+  $("preview").hidden = !preview && !ongoing
+  const stale = !ongoing && preview?.moved.length > 0
   $("update").hidden = !stale
-  $("showing").textContent = !preview ? "" : stale
+  $("detach").hidden = !!ongoing
+  $("showing").textContent = ongoing ? `${DOING[ongoing.action]} ${ongoing.name}…` : !preview ? "" : stale
     ? `${preview.name} has changed since it was attached (${preview.moved.map(path => leaf(path) || preview.name).join(", ")}). Update the preview?`
     : `${state.base.name} is showing a preview of ${preview.name}. Test it there, then detach to put ${state.base.name} back.`
   document.title = stale ? "Update the preview? · Worktree Inspector" : "Worktree Inspector"
   const name = (button, label) => {
-    $(button).disabled = !!preview
-    $(button).title = preview ? `${label} (detach the preview first)` : label
+    $(button).disabled = !!preview || !!ongoing
+    $(button).title = ongoing ? `${label} (${DOING[ongoing.action].toLowerCase()} ${ongoing.name} first)` : preview ? `${label} (detach the preview first)` : label
     $(button).setAttribute("aria-label", label)
   }
   name("fork", "Create a worktree")
@@ -506,7 +509,7 @@ async function refresh() {
   const response = await fetch("/worktrees"), text = await response.text()
   if (!response.ok) throw new Error(text)
   if (text !== latest) {
-    const first = !latest
+    const first = !state
     latest = text
     state = JSON.parse(text)
     for (const path of picked) if (!state.base?.repos.some(repo => repo.path === path)) picked.delete(path)
@@ -532,9 +535,22 @@ async function catchUp() {
   busy = false
 }
 
+function hold(ongoing) {
+  state.ongoing = ongoing
+  latest = ""
+  if (ongoing.action === "create" && !state.worktrees.some(tree => tree.name === ongoing.name))
+    state.worktrees.push({ name: ongoing.name, creating: true, finished: false, repos: [] })
+  drawTabs()
+}
+
 function listen() {
   const socket = new WebSocket(`${location.origin.replace("http", "ws")}/changes`)
-  socket.onopen = socket.onmessage = () => { stale = true; catchUp() }
+  socket.onopen = () => { stale = true; catchUp() }
+  socket.onmessage = event => {
+    const ongoing = event.data && JSON.parse(event.data).ongoing
+    if (ongoing && state?.base) hold(ongoing)
+    else { stale = true; catchUp() }
+  }
   socket.onclose = () => {
     $("notice").textContent = "Not updating: the page’s server has stopped."
     setTimeout(listen, 2000)

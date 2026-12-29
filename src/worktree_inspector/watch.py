@@ -10,7 +10,7 @@ LATENCY = 0.3
 SINCE_NOW = 0xFFFFFFFFFFFFFFFF
 FILE_EVENTS = 0x10
 UTF8 = 0x08000100
-GIT_FILES = {"HEAD", "index", "packed-refs", "locked", "preview.json"}
+GIT_FILES = {"HEAD", "index", "packed-refs", "locked", "preview.json", "ongoing.json"}
 
 ARRIVED = CFUNCTYPE(None, c_void_p, c_void_p, c_size_t, POINTER(c_char_p), POINTER(c_uint32), POINTER(c_uint64))
 DRAINED = CFUNCTYPE(None, c_void_p)

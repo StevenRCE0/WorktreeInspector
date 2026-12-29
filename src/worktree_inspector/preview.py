@@ -7,7 +7,7 @@ from dataclasses import replace
 from pathlib import Path
 
 from .git import GitError, Repo
-from .operations import CONFLICTS, Layout, Refused, contents, descend, freeze, one_at_a_time, origin
+from .operations import CONFLICTS, Layout, Refused, contents, descend, freeze, origin, recorded
 
 BEFORE, LAYER, APPLIED, EDITS = (f"refs/preview/{name}" for name in ("before", "layer", "applied", "edits"))
 
@@ -79,17 +79,17 @@ def moved(layout: Layout, preview: dict) -> list[str]:
     return found
 
 
-@one_at_a_time
+@recorded("attach")
 def attach(layout: Layout, name: str, aside: bool = False) -> list[str]:
     return put(layout, name, aside)
 
 
-@one_at_a_time
+@recorded("detach")
 def detach(layout: Layout, message: str | None = None, discard: bool = False) -> None:
     take(layout, message, discard)
 
 
-@one_at_a_time
+@recorded("update")
 def update(layout: Layout, message: str | None = None, discard: bool = False) -> list[str]:
     preview = take(layout, message, discard)
     try:

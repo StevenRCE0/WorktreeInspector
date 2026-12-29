@@ -4,6 +4,7 @@ import json
 import socket
 import subprocess
 import threading
+from dataclasses import replace
 from functools import partial
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib.resources import files
@@ -12,12 +13,11 @@ from urllib.parse import parse_qs, urlsplit
 
 from . import operations, preview, state, watch
 from .git import GitError
-from .operations import Layout, Refused
+from .operations import Busy, Layout, Refused
 from .process import HOST, code
 
 LARGEST_BODY = 10_000
 WEBSOCKET = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
-CHANGED = b"\x81\x00"
 CLOSED = b"\x88\x00"
 FIELDS = {"name": str, "snapshot": str, "squash": bool, "delete": bool, "message": str, "discard": bool, "aside": bool}
 ICONS = {"/favicon.ico": "image/x-icon", "/favicon.svg": "image/svg+xml", "/apple-touch-icon.png": "image/png"}
@@ -25,6 +25,12 @@ POLICY = (
     "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; img-src 'self'; "
     "base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
 )
+
+
+def frame(text: str) -> bytes:
+    data = text.encode()
+    length = bytes([len(data)]) if len(data) < 126 else b"\x7e" + len(data).to_bytes(2)
+    return b"\x81" + length + data
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -101,12 +107,7 @@ class Handler(BaseHTTPRequestHandler):
                 case "/worktrees":
                     self.answer(201, {"name": name, "path": str(operations.create(self.layout, name, body.get("snapshot")))})
                 case "/merge":
-                    operations.merge(self.layout, name, body.get("squash", False))
-                    if body.get("delete", False):
-                        try:
-                            operations.remove(self.layout, name, finished=True)
-                        except (Refused, GitError) as error:
-                            return self.answer(409, {"error": f"Merged, but not deleted: {error}"})
+                    operations.merge(self.layout, name, body.get("squash", False), body.get("delete", False))
                     self.answer(200, {"name": name})
                 case "/delete":
                     operations.remove(self.layout, name, finished=True)
@@ -120,11 +121,14 @@ class Handler(BaseHTTPRequestHandler):
                     self.answer(200, {})
                 case "/stop":
                     if (self.layout.main.path / ".git").is_dir():
-                        operations.wait(self.layout)
+                        with operations.alone(replace(self.layout, patient=True)):
+                            pass
                     self.answer(200, {})
                     threading.Thread(target=self.server.shutdown).start()
                 case _:
                     self.answer(404, {"error": "There is no such call."})
+        except Busy as error:
+            self.answer(409, {"error": str(error), "ongoing": error.ongoing})
         except (Refused, GitError) as error:
             self.answer(409, {"error": str(error)})
         except (OSError, subprocess.CalledProcessError) as error:
@@ -157,7 +161,7 @@ class Door(ThreadingTCPServer):
 
 class Server(ThreadingHTTPServer):
     def __init__(self, layout: Layout, port: int, host: str = HOST) -> None:
-        super().__init__((HOST, port), partial(Handler, layout, code()))
+        super().__init__((HOST, port), partial(Handler, replace(layout, patient=False), code()))
         self.host, self.door = host, None
         if host != HOST:
             try:
@@ -167,16 +171,23 @@ class Server(ThreadingHTTPServer):
                 raise Refused(f"cannot listen on {host}: {error.strerror}") from error
             self.door.finish_request = self.finish_request
             threading.Thread(target=self.door.serve_forever, daemon=True).start()
-        self.layout, self.listeners, self.listening = layout, set(), threading.Lock()
+        self.layout, self.listeners, self.listening, self.ongoing = layout, set(), threading.Lock(), None
         self.watch = watch.Watch([layout.main.path, layout.worktrees], self.changed)
 
     def changed(self, paths: set[str]) -> None:
-        if not self.listeners or not watch.matters(self.layout, paths):
-            return
+        before, self.ongoing = self.ongoing, self.layout.ongoing()
+        if self.ongoing != before:
+            if before and self.ongoing:
+                self.send(json.dumps({"ongoing": None}))
+            self.send(json.dumps({"ongoing": self.ongoing}))
+        elif self.listeners and not self.ongoing and watch.matters(self.layout, paths):
+            self.send("")
+
+    def send(self, text: str) -> None:
         with self.listening:
             for listener in self.listeners:
                 try:
-                    listener.send(CHANGED, socket.MSG_DONTWAIT)
+                    listener.send(frame(text), socket.MSG_DONTWAIT)
                 except OSError:
                     pass
 

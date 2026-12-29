@@ -211,6 +211,22 @@ class Server(Case):
         self.assertTrue((tree / "Library/Fix.swift").exists())
         self.assertFalse((self.main / "Library/Fix.swift").exists())
 
+    def test_drops_requests_while_something_is_running(self) -> None:
+        self.create("alpha")
+        self.create("beta")
+        doing, answers = {"action": "delete", "name": "alpha"}, []
+        with self.paused("drop", lambda: answers.append(self.ask("/delete", {"name": "alpha"}))):
+            self.assertEqual(json.loads(self.ask("/worktrees")[1])["ongoing"], doing)
+            for path, body in [("/worktrees", {"name": "new"}), ("/merge", {"name": "beta"}), ("/delete", {"name": "beta"}),
+                               ("/delete", {"name": "alpha"}), ("/attach", {"name": "beta"}), ("/update", {}), ("/detach", {})]:
+                with self.subTest(path=path, body=body):
+                    status, text = self.ask(path, body)
+                    self.assertEqual((status, json.loads(text)), (409, {"error": "Main is busy: deleting alpha", "ongoing": doing}))
+        self.assertEqual(answers, [(200, '{"name": "alpha"}')])
+        found = json.loads(self.ask("/worktrees")[1])
+        self.assertEqual((found["ongoing"], [tree["name"] for tree in found["worktrees"]]), (None, ["beta"]))
+        self.assertEqual(self.ask("/delete", {"name": "beta"})[0], 200)
+
     def test_explains_refusals(self) -> None:
         tree = self.create("alpha")
         (tree / "Library/File.swift").write_text("scratch")

@@ -1,3 +1,4 @@
+import json
 import os
 import socket
 import threading
@@ -7,7 +8,7 @@ import unittest
 from case import Case
 from dummy import commit
 
-from worktree_inspector import server, state, watch
+from worktree_inspector import operations, server, state, watch
 
 QUIET = 1.5
 
@@ -34,6 +35,12 @@ class Signals(Case):
             self.reply += page.recv(1)
         return page
 
+    def receive(self, page: socket.socket) -> str:
+        kind, length = page.recv(1), page.recv(1)[0]
+        self.assertEqual(kind, b"\x81")
+        length = int.from_bytes(page.recv(2)) if length == 126 else length
+        return page.recv(length).decode() if length else ""
+
     def quiet(self, page: socket.socket) -> bool:
         page.settimeout(QUIET)
         try:
@@ -55,7 +62,7 @@ class Signals(Case):
         self.settle(page)
 
         tree = self.create("alpha")
-        self.assertEqual(page.recv(2), server.CHANGED)
+        self.receive(page)
         self.settle(page)
 
         state.snapshot(self.layout)
@@ -70,7 +77,7 @@ class Signals(Case):
             lambda: commit(tree / "Library", "theirs", File="x"),
         ]:
             change()
-            self.assertEqual(page.recv(2), server.CHANGED)
+            self.assertEqual(self.receive(page), "")
             self.settle(page)
 
         with (tree / ".gitignore").open("a") as rules:
@@ -80,6 +87,23 @@ class Signals(Case):
         for index in range(200):
             (tree / f"DerivedData/Build/{index}.o").write_text("built")
         self.assertTrue(self.quiet(page), "build output must not signal a change")
+
+    def test_tells_when_an_action_starts_and_ends_and_nothing_between(self) -> None:
+        name = "long-" * 30 + "name"
+        self.create(name)
+        page = self.connect()
+        self.settle(page)
+        with self.paused("drop", lambda: operations.remove(self.layout, name)):
+            self.assertEqual(json.loads(self.receive(page)), {"ongoing": {"action": "delete", "name": name}})
+            (self.main / "Library/File.swift").write_text("edited")
+            self.assertTrue(self.quiet(page))
+            waiting = threading.Thread(target=lambda: self.create("next"))
+            waiting.start()
+        waiting.join()
+        told = []
+        while len(told) < 3:
+            told += filter(None, [self.receive(page)])
+        self.assertEqual([json.loads(text)["ongoing"] for text in told], [None, {"action": "create", "name": "next"}, None])
 
     def test_a_closed_page_is_forgotten(self) -> None:
         page = self.connect()
@@ -105,6 +129,7 @@ class Matters(Case):
         inside = f"{self.main}/.git"
         for path, expected in {
             "HEAD": True, "index": True, "refs/heads/main": True, "modules/Library/HEAD": True, "preview.json": True,
+            "ongoing.json": True, "ongoing.lock": False,
             "index.lock": False, "refs/heads/main.lock": False, "worktree.lock": False,
             "objects/ab/cdef": False, "deleted/x/tree/Build/repo/HEAD": False, "deleted/x/tree/App/.git": False,
             "modules/Library/objects/pack/tmp_pack": False,
