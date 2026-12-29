@@ -1,4 +1,6 @@
+import shutil
 import unittest
+from unittest import mock
 
 import dummy
 from case import Case
@@ -199,6 +201,58 @@ class Delete(Case):
         self.assertTrue(tree.exists())
         git(tree / "Library", "branch", "-D", "aside")
         self.assertEqual(operations.remove(self.layout, "alpha", finished=True), [])
+
+
+class Vanish(Case):
+    def test_a_worktree_is_gone_before_its_files_are_deleted(self) -> None:
+        tree, seen, delete = self.create("alpha"), [], shutil.rmtree
+
+        def watched(path, **options) -> None:
+            seen.append((tree.exists(), state.snapshot(self.layout)["worktrees"]))
+            delete(path, **options)
+
+        with mock.patch.object(operations.shutil, "rmtree", watched):
+            operations.remove(self.layout, "alpha", finished=True)
+        self.assertEqual(seen[-1], (False, []))
+        self.assertFalse(self.layout.deleted.exists())
+
+    def test_reading_while_a_worktree_disappears(self) -> None:
+        self.create("alpha")
+        self.create("beta")
+        describe = state.describe
+
+        def late(place):
+            if place.worktree == "alpha" and (self.root / "Worktrees/alpha").exists():
+                (self.root / "Worktrees/alpha").rename(self.root / "gone")
+            return describe(place)
+
+        with mock.patch.object(state, "describe", late):
+            self.assertEqual([tree["name"] for tree in state.snapshot(self.layout)["worktrees"]], ["beta"])
+
+    def test_a_damaged_worktree_is_still_reported(self) -> None:
+        tree = self.create("alpha")
+        (tree / ".git").write_text("nonsense")
+        with self.assertRaises(GitError):
+            state.snapshot(self.layout)
+
+    def test_a_locked_worktree_stays_whole(self) -> None:
+        tree = self.create("alpha")
+        git(self.main, "worktree", "lock", str(tree))
+        with self.assertRaisesRegex(GitError, "locked"):
+            operations.remove(self.layout, "alpha", finished=True)
+        self.assertEqual(git(tree, "status", "--porcelain"), "")
+        self.assertTrue(state.snapshot(self.layout)["worktrees"][0]["finished"])
+        git(self.main, "worktree", "unlock", str(tree))
+        self.assertEqual(operations.remove(self.layout, "alpha", finished=True), [])
+
+    def test_files_left_by_a_stopped_deletion_go_with_the_next(self) -> None:
+        self.create("alpha")
+        self.create("beta")
+        with mock.patch.object(operations.shutil, "rmtree", lambda *_, **__: None):
+            kept = operations.remove(self.layout, "alpha", finished=True)
+        self.assertIn(str(self.layout.deleted), kept[0])
+        self.assertEqual(operations.remove(self.layout, "beta", finished=True), [])
+        self.assertFalse(self.layout.deleted.exists())
 
 
 if __name__ == "__main__":

@@ -63,6 +63,10 @@ class Layout:
     def record(self) -> Path:
         return self.main.path / ".git/preview.json"
 
+    @property
+    def deleted(self) -> Path:
+        return self.main.path / ".git/deleted"
+
     def preview(self) -> dict | None:
         return json.loads(self.record.read_text()) if self.record.is_file() else None
 
@@ -320,8 +324,19 @@ def remove(layout: Layout, name: str, discard: bool = False, finished: bool = Fa
     kept = []
     for copy, target in pairs:
         kept += save(copy, target, name)
-    main.git("worktree", "remove", "--force", str(tree.path))
+    shutil.rmtree(layout.deleted, ignore_errors=True)
+    layout.deleted.mkdir(exist_ok=True)
+    aside = Path(tempfile.mkdtemp(dir=layout.deleted)) / "tree"
+    tree.path.rename(aside)
+    try:
+        main.git("worktree", "remove", "--force", str(tree.path))
+    except BaseException:
+        aside.rename(tree.path)
+        raise
     kept += drop(main, name)
+    shutil.rmtree(layout.deleted, ignore_errors=True)
+    if layout.deleted.exists():
+        kept.append(f"files that could not be deleted yet in {layout.deleted}")
     return kept
 
 

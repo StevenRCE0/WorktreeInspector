@@ -1,8 +1,9 @@
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
 from pathlib import Path
 
-from .git import Repo
+from .git import GitError, Repo
 from .operations import CONFLICTS, CREATING, EMPTY_TREE, Layout, brought, origin
 from .preview import moved
 
@@ -127,6 +128,15 @@ def showing(layout: Layout, preview: dict | None) -> dict | None:
     }
 
 
+def unless_gone[T](tree: Worktree, read: Callable[[], list[T]]) -> list[T]:
+    try:
+        return read()
+    except (GitError, OSError):
+        if tree.repo.path.exists():
+            raise
+        return []
+
+
 def snapshot(layout: Layout) -> dict:
     main = layout.main
     if not (main.path / ".git").exists():
@@ -136,12 +146,13 @@ def snapshot(layout: Layout) -> dict:
     with ThreadPoolExecutor(8) as pool:
         base = pool.submit(places, main, main, None, preview)
         walked = [None if tree.creating else pool.submit(places, tree.repo, main, tree.name, preview) for tree in found]
-        groups = [base.result(), *(group.result() if group else [] for group in walked)]
-        described = [[pool.submit(describe, place) for place in group] for group in groups]
-        repos = [[entry.result() for entry in group] for group in described]
+        groups = [base.result(), *(unless_gone(tree, group.result) if group else [] for tree, group in zip(found, walked))]
+        mine, *described = [[pool.submit(describe, place) for place in group] for group in groups]
+        repos = [entry.result() for entry in mine]
+        copies = [unless_gone(tree, lambda: [entry.result() for entry in group]) for tree, group in zip(found, described)]
     return {
         "root": str(layout.root),
-        "base": {"name": layout.base, "repos": repos[0]},
+        "base": {"name": layout.base, "repos": repos},
         "preview": showing(layout, preview),
         "worktrees": [
             {
@@ -150,7 +161,8 @@ def snapshot(layout: Layout) -> dict:
                 "finished": not tree.creating and not any(repo["changed"] for repo in group),
                 "repos": group,
             }
-            for tree, group in zip(found, repos[1:])
+            for tree, group in zip(found, copies)
+            if tree.repo.path.exists()
         ],
     }
 

@@ -65,6 +65,8 @@ def _decode(path: bytes) -> str:
 def matters(layout: Layout, paths: set[str]) -> bool:
     files = defaultdict(list)
     for path in paths:
+        if path.startswith(f"{layout.deleted}/"):
+            continue
         _, inside, rest = path.rpartition("/.git/")
         if inside:
             parts = rest.split("/")

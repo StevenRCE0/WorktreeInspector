@@ -106,7 +106,8 @@ class Matters(Case):
         for path, expected in {
             "HEAD": True, "index": True, "refs/heads/main": True, "modules/Library/HEAD": True, "preview.json": True,
             "index.lock": False, "refs/heads/main.lock": False, "worktree.lock": False,
-            "objects/ab/cdef": False, "modules/Library/objects/pack/tmp_pack": False,
+            "objects/ab/cdef": False, "deleted/x/tree/Build/repo/HEAD": False, "deleted/x/tree/App/.git": False,
+            "modules/Library/objects/pack/tmp_pack": False,
         }.items():
             with self.subTest(path=path):
                 self.assertEqual(watch.matters(self.layout, {f"{inside}/{path}"}), expected)
